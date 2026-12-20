@@ -9,7 +9,7 @@ from urllib.request import urlopen
 
 
 REPO = Path(__file__).resolve().parents[2]
-LATEST_IMAGE = "ghcr.io/ahnafnafee/songmirror:latest"
+LATEST_IMAGE = "ghcr.io/daring667/soundpush:latest"
 # A released image older than latest, available for both CPU architectures.
 RELEASE = "0.2.5"
 REVISION = "bfe0bed567f690b5293aa90154f4b475a469660b"
@@ -75,12 +75,12 @@ def main():
     install = re.search(rf"^```{language}\n([^\n]+)\n```", quick_start, re.M)[1]
     suffix = "ps1" if WINDOWS else "sh"
     script_name = f"install.{suffix}"
-    root = "https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/"
+    root = "https://raw.githubusercontent.com/daring667/soundpush/main/scripts/"
     url = root + script_name
     assert url in install
     # PRs test the proposed script before it is available on main. Manual runs
     # on main use the README command unchanged.
-    repository = os.environ.get("INSTALLER_REPO") or "ahnafnafee/songmirror"
+    repository = os.environ.get("INSTALLER_REPO") or "daring667/soundpush"
     ref = os.environ.get("INSTALLER_REF") or "main"
     candidate_url = f"https://raw.githubusercontent.com/{repository}/{ref}/scripts/{script_name}"
     with urlopen(candidate_url, timeout=30) as response:
@@ -89,7 +89,7 @@ def main():
     candidate = install.replace(url, candidate_url)
     page = (REPO / "site/src/index.html").read_text(encoding="utf-8")
     update = re.search(r'<code id="update-command">([^<]+)</code>', page)[1]
-    published = install.replace(root, "https://songmirror.ahnafnafee.dev/")
+    published = install.replace(root, "https://daring667.github.io/soundpush/")
     with tempfile.TemporaryDirectory(dir=Path.home(), ignore_cleanup_errors=True) as tmp:
         install_and_update(Path(tmp, "candidate-latest"), candidate, update, pinned=False)
         pin = candidate.removesuffix(" latest") + " " + RELEASE

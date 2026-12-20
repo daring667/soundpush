@@ -9,10 +9,8 @@
 **حافظ على مزامنة قوائم التشغيل.**<br>
 استضف المزامنة المجدولة بنفسك، أو انسخ قائمة تشغيل مرة واحدة، أو احتفظ بنسخة موسيقية محلية لـ Jellyfin. مجاني ومفتوح المصدر.
 
-[![التشغيل باستخدام Docker][docker-start-badge]](#quick-start)
-[![GHCR][registry-badge]][registry-link]
 
-[التثبيت الموجّه](#guided-install) · [الخدمات المدعومة](#supported-services) · [المميزات](#features) · [لقطات الشاشة](guide.ar.md#screenshots) · [المساهمة](#contributing) · [الموقع][website-link]
+[التثبيت الموجّه](#guided-install) · [الخدمات المدعومة](#supported-services) · [المميزات](#features) · [لقطات الشاشة](guide.ar.md#screenshots) · [الموقع](https://daring667.github.io/soundpush/)
 
 <!-- LANGUAGE NAVIGATION -->
 <p align="center"><a href="../../README.md" lang="en">English</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.zh.md" lang="zh">简体中文</a> · <a href="README.fr.md" lang="fr">Français</a> · <a href="README.pt.md" lang="pt">Português</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ja.md" lang="ja">日本語</a> · <a href="README.hi.md" lang="hi">हिन्दी</a> · <a href="README.bn.md" lang="bn">বাংলা</a> · <a href="README.id.md" lang="id">Bahasa Indonesia</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.it.md" lang="it">Italiano</a> · <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.ru.md" lang="ru">Русский</a></p>
@@ -35,13 +33,13 @@
 **Linux / macOS**
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.sh) && sh -c "$script" sh latest
+script=$(curl -fsSL https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.sh) && sh -c "$script" sh latest
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.ps1))) latest
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.ps1))) latest
 ```
 
 لتثبيت إصدار محدد، استبدل `latest` برقم الإصدار، مثل `0.2.9`. انتقل إلى مجلد التثبيت باستخدام `cd soundpush` قبل تشغيل أوامر Docker Compose اللاحقة.
@@ -89,34 +87,8 @@ script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main
 
 [دليل المستخدم](guide.ar.md)
 
-<a id="contributing"></a>
-
-## المساهمة
-
-عند الإبلاغ عن مشكلة في المزامنة، اذكر خدمات الموسيقى المعنية والنتيجة التي توقعتها. نرحب بإصلاحات الشفرة والترجمات وتحسينات التوثيق.
-
-[تصفّح المشكلات المفتوحة](https://github.com/ahnafnafee/songmirror/issues) · [إضافة مزوّد موسيقى](../adding-a-provider.md)
-
-<a id="top-contributors"></a>
-
-### أبرز المساهمين
-
-[![أبرز المساهمين](https://contrib.rocks/image?repo=ahnafnafee/songmirror&max=8&columns=8)](https://github.com/ahnafnafee/songmirror/graphs/contributors)
-
-[عرض جميع المساهمين على GitHub](https://github.com/ahnafnafee/songmirror/graphs/contributors)
-
-[أضف نجمة على GitHub][stars-link] · [العودة إلى الأعلى](#readme-top)
-
-<!-- LINK GROUP -->
-
-[docker-start-badge]: https://img.shields.io/badge/Docker-CE4512?logo=docker&logoColor=white&style=for-the-badge
-[registry-badge]: https://img.shields.io/badge/GHCR-27221F?logo=github&logoColor=white&style=for-the-badge
-[registry-link]: https://github.com/ahnafnafee/songmirror/pkgs/container/songmirror
-[ci-shield]: https://img.shields.io/github/actions/workflow/status/ahnafnafee/songmirror/ci.yml?branch=main&label=CI&style=flat-square
-[ci-link]: https://github.com/ahnafnafee/songmirror/actions/workflows/ci.yml
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/daring667/soundpush/ci.yml?branch=main&label=CI&style=flat-square
+[ci-link]: https://github.com/daring667/soundpush/actions/workflows/ci.yml
 [license-shield]: https://img.shields.io/badge/license-MIT-CE4512?style=flat-square
-[stars-shield]: https://img.shields.io/github/stars/ahnafnafee/songmirror?style=flat-square
-[stars-link]: https://github.com/ahnafnafee/songmirror/stargazers
-[website-link]: https://songmirror.ahnafnafee.dev/
-
-</div>
+[stars-shield]: https://img.shields.io/github/stars/daring667/soundpush?style=flat-square
+[stars-link]: https://github.com/daring667/soundpush/stargazers

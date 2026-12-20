@@ -119,7 +119,7 @@ jobs:
           key: ${{ steps.cache-playwright.outputs.cache-primary-key }}
 
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'ahnafnafee/songmirror'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'daring667/soundpush'
     needs: [test, frontend]
     runs-on: ubuntu-latest
     timeout-minutes: 15

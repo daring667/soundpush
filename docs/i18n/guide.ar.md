@@ -78,13 +78,13 @@
 **Linux / macOS**
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.sh) && sh -c "$script" sh latest
+script=$(curl -fsSL https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.sh) && sh -c "$script" sh latest
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.ps1))) latest
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.ps1))) latest
 ```
 
 لتثبيت إصدار محدد، استبدل `latest` برقم الإصدار، مثل `0.2.9`. انتقل إلى مجلد التثبيت باستخدام `cd soundpush` قبل تشغيل أوامر Docker Compose اللاحقة.
@@ -98,7 +98,7 @@ script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main
 <div dir="ltr">
 
 ```bash
-docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/ahnafnafee/songmirror:latest
+docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/daring667/soundpush:latest
 ```
 
 </div>
@@ -112,7 +112,7 @@ docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/ahnafnafee/so
 <div dir="ltr">
 
 ```bash
-git clone https://github.com/ahnafnafee/songmirror.git
+git clone https://github.com/daring667/soundpush.git
 cd soundpush
 uv sync
 uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http://127.0.0.1:8080
@@ -130,9 +130,9 @@ uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http:/
 
 | | |
 | --- | --- |
-| [Render](https://render.com/deploy?repo=https://github.com/ahnafnafee/songmirror) | استضافة مُدارة مع قرص دائم. حدّد اسم مستخدم المالك وكلمة مروره في معالج التثبيت. تفرض Render رسومًا على الحوسبة والتخزين. |
-| [CapRover](https://songmirror.ahnafnafee.dev/deploy/caprover.yml) | في One-Click Apps → Template، الصق القالب وأدخل بيانات دخول المالك وفعّل HTTPS بعد النشر. |
-| [Portainer](https://songmirror.ahnafnafee.dev/deploy/portainer.yml) | في Docker Standalone، أضف حزمة وارفع الملف وحدّد بيانات دخول المالك وعنوان المضيف في متغيرات البيئة. |
+| [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | استضافة مُدارة مع قرص دائم. حدّد اسم مستخدم المالك وكلمة مروره في معالج التثبيت. تفرض Render رسومًا على الحوسبة والتخزين. |
+| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | في One-Click Apps → Template، الصق القالب وأدخل بيانات دخول المالك وفعّل HTTPS بعد النشر. |
+| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | في Docker Standalone، أضف حزمة وارفع الملف وحدّد بيانات دخول المالك وعنوان المضيف في متغيرات البيئة. |
 
 <a id="app-language"></a>
 
@@ -231,7 +231,7 @@ SoundPush يبقي قوائم التشغيل الخاصة بك متطابقة ف
 
 ## 🐳 قيد التشغيل دائمًا: Docker
 
-تعتبر حاوية Docker هي النشر الموصى به: فهي تخدم واجهة مستخدم الويب، وتدير عمليات المزامنة الخاصة بك وفقًا لجداولها، وتعيد التشغيل مع المضيف. Compose يسحب `ghcr.io/ahnafnafee/songmirror:latest`، ويشغله كـ `soundpush`، ويستمر في كل المصادقة + ذاكرة التخزين المؤقت في `./data`.
+تعتبر حاوية Docker هي النشر الموصى به: فهي تخدم واجهة مستخدم الويب، وتدير عمليات المزامنة الخاصة بك وفقًا لجداولها، وتعيد التشغيل مع المضيف. Compose يسحب `ghcr.io/daring667/soundpush:latest`، ويشغله كـ `soundpush`، ويستمر في كل المصادقة + ذاكرة التخزين المؤقت في `./data`.
 
 <div dir="ltr">
 
@@ -265,7 +265,7 @@ SoundPush سيتم بعد ذلك الإعلان عن `https://music.example.com/
 
 | | |
 | --- | --- |
-| صورة | `ghcr.io/ahnafnafee/songmirror:latest` يدعم AMD64 و ARM64. يتم أيضًا نشر كل إصدار بعلامة `sha-...` خاصة بالالتزام؛ تقوم علامات Git مثل `v1.2.3` أيضًا بنشر `1.2.3` و`1.2` و`1`. استخدم [دليل صورة الحاوية](../docker-image.md) لتثبيت ملخص غير قابل للتغيير. |
+| صورة | `ghcr.io/daring667/soundpush:latest` يدعم AMD64 و ARM64. يتم أيضًا نشر كل إصدار بعلامة `sha-...` خاصة بالالتزام؛ تقوم علامات Git مثل `v1.2.3` أيضًا بنشر `1.2.3` و`1.2` و`1`. استخدم [دليل صورة الحاوية](../docker-image.md) لتثبيت ملخص غير قابل للتغيير. |
 | ميناء | تم نشر واجهة المستخدم على المضيف 8888 (تعيين `8888:8080` في `docker-compose.yml`؛ قم بتغيير جانب المضيف إذا تعارض). أبقِ منفذ HTTP هذا خاصًا. استخدم وكيلاً عكسيًا عبر HTTPS للوصول عن بُعد. |
 | الثبات | `./data` يحمل بيانات الاعتماد والرموز المميزة وذاكرة التخزين المؤقت وأرشيف الأغنية ولقطات قائمة التشغيل المجدولة ضمن `playlist_backups/`. قم بعمل نسخة احتياطية منه للاحتفاظ بإعداداتك وأرشيفاتك عبر عمليات إعادة البناء. |
 | التنزيلات | اضبط `DOWNLOAD_DIR` (في `.env` أو Shell الخاص بك) على مسار الموسيقى المضيف (على سبيل المثال، `F:\Torrent\Music`)؛ إنشاء رابط - يتم تثبيته على `/music`. من Docker، اضبط `JELLYFIN_URL` إلى `http://host.docker.internal:8096`. |
@@ -701,7 +701,7 @@ frontend/       # React + Vite SPA (built and served by the API in production)
 
 ## 📄 الترخيص
 
-حقوق النشر © 2026 [Ahnaf An Nafee](https://github.com/ahnafnafee).<br/>
+حقوق النشر © 2026 [SoundPush contributors](https://github.com/daring667).<br/>
 هذا المشروع مرخص [MIT](../../LICENSE).
 
 [أضف نجمة على GitHub][stars-link] · [العودة إلى الأعلى](#readme-top)
@@ -710,12 +710,12 @@ frontend/       # React + Vite SPA (built and served by the API in production)
 
 [docker-start-badge]: https://img.shields.io/badge/Docker-CE4512?logo=docker&logoColor=white&style=for-the-badge
 [registry-badge]: https://img.shields.io/badge/GHCR-27221F?logo=github&logoColor=white&style=for-the-badge
-[registry-link]: https://github.com/ahnafnafee/songmirror/pkgs/container/songmirror
-[ci-shield]: https://img.shields.io/github/actions/workflow/status/ahnafnafee/songmirror/ci.yml?branch=main&label=CI&style=flat-square
-[ci-link]: https://github.com/ahnafnafee/songmirror/actions/workflows/ci.yml
+[registry-link]: https://github.com/daring667/soundpush/pkgs/container/soundpush
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/daring667/soundpush/ci.yml?branch=main&label=CI&style=flat-square
+[ci-link]: https://github.com/daring667/soundpush/actions/workflows/ci.yml
 [license-shield]: https://img.shields.io/badge/license-MIT-CE4512?style=flat-square
-[stars-shield]: https://img.shields.io/github/stars/ahnafnafee/songmirror?style=flat-square
-[stars-link]: https://github.com/ahnafnafee/songmirror/stargazers
-[website-link]: https://songmirror.ahnafnafee.dev/
+[stars-shield]: https://img.shields.io/github/stars/daring667/soundpush?style=flat-square
+[stars-link]: https://github.com/daring667/soundpush/stargazers
+[website-link]: https://daring667.github.io/soundpush/
 
 </div>

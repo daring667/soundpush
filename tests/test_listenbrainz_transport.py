@@ -52,7 +52,7 @@ def test_profiles_and_connection_checks_share_one_request_budget(clock):
     headers = session.get.call_args.kwargs["headers"]
     assert headers["User-Agent"] == listenbrainz.USER_AGENT
     assert "/0.1.0" in headers["User-Agent"]
-    assert "https://github.com/ahnafnafee/songmirror/issues" in headers["User-Agent"]
+    assert "https://github.com/daring667/soundpush/issues" in headers["User-Agent"]
     assert headers["Accept"] == "application/json"
     assert "Authorization" not in headers
     session.post.assert_not_called()

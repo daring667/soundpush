@@ -11,6 +11,6 @@
     { "id": "history", "beat": 24, "eyebrow": "TRANSFER HISTORY", "headline": ["See what", "made it."], "detail": "Review the result of each playlist transfer.", "caption": "Review completed transfers and the number of tracks added." },
     { "id": "local", "beat": 32, "eyebrow": "LOCAL MUSIC MIRROR", "headline": ["Keep a copy", "at home."], "detail": "Save audio and playlists for your Jellyfin library.", "caption": "Set up an offline music mirror for Jellyfin." },
     { "id": "host", "beat": 40, "caption": "Run SoundPush on your own server with Docker." },
-    { "id": "outro", "beat": 48, "caption": "SoundPush. Free, open-source playlist sync.\nsongmirror.ahnafnafee.dev" }
+    { "id": "outro", "beat": 48, "caption": "SoundPush. Free, open-source playlist sync.\ndaring667.github.io/soundpush" }
   ]
 }

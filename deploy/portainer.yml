@@ -3,7 +3,7 @@
 # SOUNDPUSH_PUBLIC_URL to the final HTTPS address if using a reverse proxy.
 services:
   soundpush:
-    image: ghcr.io/ahnafnafee/songmirror:latest
+    image: ghcr.io/daring667/soundpush:latest
     restart: unless-stopped
     ports:
       - "${SOUNDPUSH_BIND_ADDRESS:-127.0.0.1}:8888:8080"

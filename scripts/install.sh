@@ -22,7 +22,7 @@ install_soundpush() (
         echo 'A SoundPush container already exists. Manage it from its existing installation.' >&2
         exit 1
     fi
-    registry=ghcr.io/ahnafnafee/songmirror
+    registry=ghcr.io/daring667/soundpush
     if [ "$version" = latest ]; then
         SOUNDPUSH_IMAGE=$registry:latest
         docker pull "$SOUNDPUSH_IMAGE"
@@ -32,11 +32,11 @@ install_soundpush() (
         if [ "$git_path" = /usr/bin/git ] && [ "$(uname -s)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then
             git_path=
         fi
-        if [ -n "$git_path" ] && tags=$("$git_path" ls-remote --exit-code --sort=refname https://github.com/ahnafnafee/songmirror.git "refs/tags/$ref" "refs/tags/$ref^{}"); then
+        if [ -n "$git_path" ] && tags=$("$git_path" ls-remote --exit-code --sort=refname https://github.com/daring667/soundpush.git "refs/tags/$ref" "refs/tags/$ref^{}"); then
             # The peeled ref sorts last for annotated tags.
             ref=$(printf '%s\n' "$tags" | awk 'END {print $1}')
         else
-            ref=$(curl -fsSL -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/ahnafnafee/songmirror/commits/refs/tags/$ref")
+            ref=$(curl -fsSL -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/daring667/soundpush/commits/refs/tags/$ref")
         fi
         case $ref in *[!0-9a-f]*) echo 'Invalid release commit.' >&2; exit 1;; esac
         if [ "${#ref}" -ne 40 ]; then echo 'Could not resolve the release commit.' >&2; exit 1; fi
@@ -44,10 +44,10 @@ install_soundpush() (
         if ! docker pull "$SOUNDPUSH_IMAGE" ||
            [ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$SOUNDPUSH_IMAGE")" != "$ref" ]; then
             SOUNDPUSH_IMAGE=soundpush:git-$ref
-            docker build --label "org.opencontainers.image.revision=$ref" -t "$SOUNDPUSH_IMAGE" "https://github.com/ahnafnafee/songmirror.git#$ref"
+            docker build --label "org.opencontainers.image.revision=$ref" -t "$SOUNDPUSH_IMAGE" "https://github.com/daring667/soundpush.git#$ref"
         fi
     fi
-    manifest=$(curl -fsSL "https://raw.githubusercontent.com/ahnafnafee/songmirror/$ref/docker-compose.yml")
+    manifest=$(curl -fsSL "https://raw.githubusercontent.com/daring667/soundpush/$ref/docker-compose.yml")
     mkdir soundpush
     cd soundpush
     mkdir data downloads

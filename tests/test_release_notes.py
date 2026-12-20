@@ -116,7 +116,7 @@ def test_first_release_uses_project_version_and_curated_headline(repo):
     assert "/releases/download/v0.1.0/soundpush-v0.1.0.tar.gz.sigstore.json)" in body
     assert f"/blob/{git(repo, 'rev-parse', 'HEAD')}/docs/releases.md#verify-a-release)" in body
     install = body.split("## Install with Docker\n", 1)[1].split("## Update an existing installation", 1)[0]
-    installer_root = "https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts"
+    installer_root = "https://raw.githubusercontent.com/daring667/soundpush/main/scripts"
     assert (
         f'```bash\nscript=$(curl -fsSL {installer_root}/install.sh) && sh -c "$script" sh 0.1.0\n```'
         in install

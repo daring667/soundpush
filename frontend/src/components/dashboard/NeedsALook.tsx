@@ -436,7 +436,7 @@ export function NeedsALook({ accounts, status }: { accounts: Account[] | null; s
               <p className="text-xs leading-relaxed text-text-2">{item.description}</p>
               {item.containerStorageHelp && (
                 <LinkButton
-                  href="https://github.com/ahnafnafee/songmirror/blob/main/docs/docker-image.md#sync-reports-that-it-cannot-open-the-database"
+                  href="https://github.com/daring667/soundpush/blob/main/docs/docker-image.md#sync-reports-that-it-cannot-open-the-database"
                   target="_blank"
                   rel="noopener noreferrer"
                   size="sm"

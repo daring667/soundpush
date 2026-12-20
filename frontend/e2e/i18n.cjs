@@ -253,7 +253,7 @@ async function main() {
     for (const scenario of [
       { locale: 'fr-CA', languages: ['xx-ZZ', 'fr-CA'], expected: 'fr' },
       { locale: 'en-US', languages: ['zh-Hant-TW'], expected: 'zh' },
-      { locale: 'en-US', languages: ['xx-ZZ', 'pl-PL'], expected: 'en' },
+      { locale: 'en-US', languages: ['xx-ZZ', 'pl-PL'], expected: 'ru' },
       { locale: 'de-DE', stored: 'ja-JP', expected: 'ja', preference: 'ja' },
       { locale: 'fr-CA', stored: 'unsupported', expected: 'fr' },
       { locale: 'en-US', stored: 'system', expected: 'en' },

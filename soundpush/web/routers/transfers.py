@@ -6,30 +6,51 @@ from typing import Literal
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
+from ...providers import SUPPORTED_PROVIDER_SET
 from ...services.playlists import MAX_PLAYLIST_DESCRIPTION
 from ...services.transfers import TransferPreviewError
 
 router = APIRouter()
 
 
+def _require_supported_transfer_account(request: Request, identity: str | None) -> None:
+    if not getattr(request.app.state, "multiuser", False) or not identity:
+        return
+    provider = request.app.state.account_profiles.provider_of(identity)
+    if provider not in SUPPORTED_PROVIDER_SET:
+        raise HTTPException(status_code=422, detail="Unsupported service provider.")
+
+
 @router.post("/api/transfers/preview")
-def preview_transfer_source(request: Request, body: dict = Body(...)):
+async def preview_transfer_source(request: Request, body: dict = Body(...)):
     """Turn a pasted playlist link into a source the transfer form can start.
 
     Declared above the /api/transfers/{job_id}/... routes so a literal path can
     never be shadowed by a job-id pattern (FastAPI matches in declaration order).
     """
+    account_id = body.get("source_account")
+    _require_supported_transfer_account(request, account_id)
     try:
-        account_id = body.get("source_account")
-        if account_id:
-            return request.app.state.transfers.preview(body.get("url", ""), account_id)
-        return request.app.state.transfers.preview(body.get("url", ""))
+        def run():
+            if account_id:
+                res = request.app.state.transfers.preview(body.get("url", ""), account_id)
+            else:
+                res = request.app.state.transfers.preview(body.get("url", ""))
+            if getattr(request.app.state, "multiuser", False) and res.get("provider") not in SUPPORTED_PROVIDER_SET:
+                raise TransferPreviewError("Unsupported service provider.")
+            return res
+
+        if getattr(request.app.state, "multiuser", False):
+            return await request.app.state.sync.run_exclusive(run)
+        return run()
     except TransferPreviewError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/api/transfers")
 async def start_transfer(request: Request, body: dict = Body(...)):
+    _require_supported_transfer_account(request, body.get("source_account") or body.get("source_provider"))
+    _require_supported_transfer_account(request, body.get("dest_account") or body.get("dest_provider"))
     # async so submit()'s asyncio.create_task has a running loop (a sync endpoint
     # runs in a threadpool with no loop and would 500).
     description = body.get("dest_description")

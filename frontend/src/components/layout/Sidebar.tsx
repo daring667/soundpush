@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import {
   LuArrowLeftRight,
+  LuBookMarked,
   LuGithub,
   LuHistory,
   LuLayoutDashboard,
@@ -15,6 +16,8 @@ import {
   LuPanelLeftOpen,
   LuRefreshCw,
   LuSettings2,
+  LuShield,
+  LuUser,
   LuX,
 } from 'react-icons/lu'
 import type { IconType } from 'react-icons'
@@ -22,11 +25,12 @@ import type { IconType } from 'react-icons'
 import soundpushMark from '@/assets/brand/soundpush-mark.png'
 import { useSidebarCollapsed } from '@/hooks/useSidebarCollapsed'
 import { cn } from '@/lib/cn'
+import type { UserProfile } from '@/types'
 import { ThemeToggle } from './ThemeToggle'
 
-const REPO_URL = 'https://github.com/ahnafnafee/songmirror'
+const REPO_URL = 'https://github.com/daring667/soundpush'
 
-const NAV_ITEMS: Array<{ to: string; label: string; end: boolean; icon: IconType }> = [
+const BASE_NAV_ITEMS: Array<{ to: string; label: string; end: boolean; icon: IconType }> = [
   { to: '/', get label() { return t("Dashboard") }, end: true, icon: LuLayoutDashboard },
   { to: '/accounts', get label() { return t("Accounts") }, end: false, icon: LuLink2 },
   { to: '/playlists', get label() { return t("Playlists") }, end: false, icon: LuListMusic },
@@ -37,6 +41,9 @@ const NAV_ITEMS: Array<{ to: string; label: string; end: boolean; icon: IconType
   { to: '/settings', get label() { return t("Settings") }, end: false, icon: LuSettings2 },
 ]
 
+const LIBRARY_NAV_ITEM = { to: '/library', get label() { return t("Library") }, end: false, icon: LuBookMarked }
+const ADMIN_NAV_ITEM = { to: '/admin', get label() { return t("Admin") }, end: false, icon: LuShield }
+
 const PROJECT_LINKS: Array<{ href: string; label: string; short: string; icon: IconType }> = [
   { href: REPO_URL, get label() { return t("SoundPush on GitHub") }, get short() { return t("GitHub") }, icon: LuGithub },
 ]
@@ -44,6 +51,8 @@ const PROJECT_LINKS: Array<{ href: string; label: string; short: string; icon: I
 export interface ProfileControls {
   signOut: () => void
   signingOut: boolean
+  user?: UserProfile | null
+  multiuser?: boolean
 }
 
 /** 240px persistent rail from `lg` (1024px) up — collapsible to a 68px
@@ -54,6 +63,12 @@ export function Sidebar({ profile }: { profile?: ProfileControls }) {
   useTranslation()
   const [collapsed, toggleCollapsed] = useSidebarCollapsed()
   const [menuOpen, setMenuOpen] = useState(false)
+  const navItems = [
+    ...BASE_NAV_ITEMS.slice(0, 3),
+    ...(profile?.multiuser ? [LIBRARY_NAV_ITEM] : []),
+    ...BASE_NAV_ITEMS.slice(3),
+    ...(profile?.user?.role === 'admin' ? [ADMIN_NAV_ITEM] : []),
+  ]
 
   useEffect(() => {
     if (!menuOpen) return
@@ -135,7 +150,7 @@ export function Sidebar({ profile }: { profile?: ProfileControls }) {
           {!collapsed && (
             <span className="px-2.5 pb-1.5 font-mono text-[10px] font-bold tracking-[0.14em] text-text-3">{t("MENU")}</span>
           )}
-          {NAV_ITEMS.map((item) => (
+          {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -160,6 +175,17 @@ export function Sidebar({ profile }: { profile?: ProfileControls }) {
 
         {/* The nav above takes flex-1, so this sits on the rail's bottom edge. */}
         <div className="flex shrink-0 flex-col gap-1 border-t border-border p-3">
+          {profile?.user && !collapsed && (
+            <div className="mb-1 flex items-center gap-2 rounded-[9px] bg-inset px-3 py-2 text-xs">
+              <LuUser className="size-3.5 shrink-0 text-text-3" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate font-semibold text-text">{profile.user.display_name || profile.user.username}</span>
+              {profile.user.role === 'admin' && (
+                <span className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-accent">
+                  {t("Admin")}
+                </span>
+              )}
+            </div>
+          )}
           <ThemeToggle iconOnly={collapsed} />
           {profile && <SignOutButton {...profile} iconOnly={collapsed} />}
           <div className="my-2 h-px bg-border" aria-hidden="true" />
@@ -200,7 +226,7 @@ export function Sidebar({ profile }: { profile?: ProfileControls }) {
           aria-label={t("Primary")}
           className="sticky top-14 z-40 flex flex-col gap-0.5 border-b border-border-strong bg-surface px-3 pb-4 pt-2.5 lg:hidden"
         >
-          {NAV_ITEMS.map((item) => (
+          {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -218,6 +244,17 @@ export function Sidebar({ profile }: { profile?: ProfileControls }) {
             </NavLink>
           ))}
           <div className="mt-2 flex flex-col gap-1 border-t border-border pt-3">
+            {profile?.user && (
+              <div className="mb-1 flex items-center gap-2 rounded-[9px] bg-inset px-3 py-2 text-xs">
+                <LuUser className="size-3.5 shrink-0 text-text-3" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate font-semibold text-text">{profile.user.display_name || profile.user.username}</span>
+                {profile.user.role === 'admin' && (
+                  <span className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-accent">
+                    {t("Admin")}
+                  </span>
+                )}
+              </div>
+            )}
             {profile && <SignOutButton {...profile} />}
             {profile && <div className="my-2 h-px bg-border" aria-hidden="true" />}
             <ProjectLinks />

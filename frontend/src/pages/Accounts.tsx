@@ -13,11 +13,12 @@ import { ServiceLogo } from '@/components/ui/ServiceLogo'
 import type { ServiceId } from '@/components/ui/ServiceLogo'
 import { LoadingStatus, Skeleton } from '@/components/ui/Skeleton'
 import { useAccounts } from '@/hooks/useAccounts'
+import { useOwnerSignIn } from '@/hooks/useOwnerSignIn'
 import { useSyncStatus } from '@/hooks/useSyncStatus'
 import { isListedAccount, needsSoundCloudVerification } from '@/lib/accountCapabilities'
 import type { Account } from '@/types'
 
-const PROVIDERS = [
+const ALL_PROVIDERS = [
   ['spotify', 'Spotify'], ['tidal', 'TIDAL'], ['qobuz', 'Qobuz'], ['deezer', 'Deezer'],
   ['amazon', 'Amazon Music'], ['apple', 'Apple Music'], ['ytmusic', 'YouTube Music'],
   ['yandex', 'Яндекс Музыка'],
@@ -28,9 +29,19 @@ const PROVIDERS = [
   ['audiomack', 'Audiomack'], ['gaana', 'Gaana'], ['jiosaavn', 'JioSaavn'],
   ['linemusic', 'LINE MUSIC'], ['netease', 'NetEase Cloud Music'], ['pandora', 'Pandora'], ['vibe', 'Naver Vibe'],
 ] as const
+/** The hosted multi-user product only offers these services. */
+const MULTIUSER_PROVIDERS = [
+  ['spotify', 'Spotify'],
+  ['yandex', 'Яндекс Музыка'],
+  ['ytmusic', 'YouTube Music'],
+  ['soundcloud', 'SoundCloud'],
+] as const
 
 export default function Accounts() {
   useTranslation()
+  const { multiuser } = useOwnerSignIn()
+  const providers = multiuser ? MULTIUSER_PROVIDERS : ALL_PROVIDERS
+  const providerIds = new Set<string>(providers.map(([id]) => id))
   const { accounts, loading, error, refresh } = useAccounts()
   const { status } = useSyncStatus()
   const [adding, setAdding] = useState(false)
@@ -40,7 +51,7 @@ export default function Accounts() {
   const recentPasses = [status?.last, ...(status?.jobs ?? []).map((job) => job.last)]
     .filter((pass) => pass != null)
     .sort((a, b) => (b.started_at ?? 0) - (a.started_at ?? 0))
-  const shownAccounts = (accounts?.filter(isListedAccount) ?? []).map((account): Account => {
+  const shownAccounts = (accounts?.filter((a) => (!multiuser || providerIds.has(a.provider)) && isListedAccount(a)) ?? []).map((account): Account => {
     if (account.provider !== 'soundcloud' || !account.browser_mode || account.state !== 'connected') return account
     for (const pass of recentPasses) {
       const target = pass.per_target?.find((entry) => entry.name === account.name)
@@ -111,7 +122,7 @@ export default function Accounts() {
           value=""
           onChange={(provider) => void addProfile(provider)}
           icon={<LuPlus className="size-4" />}
-          options={PROVIDERS.map(([value, name]) => ({
+          options={providers.map(([value, name]) => ({
             value, label: name,
             leading: <ServiceLogo service={value} className="size-4" />,
           }))}

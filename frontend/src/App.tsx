@@ -5,7 +5,9 @@ import { ProfileShell } from './components/layout/ProfileShell'
 import { BUTTON_BASE_CLASSES, BUTTON_SIZE_CLASSES, BUTTON_VARIANT_CLASSES } from './components/ui/buttonStyles'
 import Accounts from './pages/Accounts'
 import ActivityHistory from './pages/ActivityHistory'
+import Admin from './pages/Admin'
 import Dashboard from './pages/Dashboard'
+import Library from './pages/Library'
 import PlaylistCreation from './pages/PlaylistCreation'
 import Playlists from './pages/Playlists'
 import ResolveMappings from './pages/ResolveMappings'
@@ -21,6 +23,7 @@ export default function App() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/accounts" element={<Accounts />} />
         <Route path="/playlists" element={<Playlists />} />
+        <Route path="/library" element={<Library />} />
         <Route path="/sync" element={<Sync />} />
         <Route path="/transfers" element={<Transfers />} />
         <Route path="/activity" element={<ActivityHistory />} />
@@ -30,6 +33,7 @@ export default function App() {
         <Route path="/create-playlist" element={<LegacyCreationRedirect />} />
         <Route path="/mappings" element={<ResolveMappings />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/admin" element={<Admin />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </ProfileShell>

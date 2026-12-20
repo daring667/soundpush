@@ -18,6 +18,7 @@ import { SettingsGroup } from '@/components/ui/SettingsGroup'
 import { TextField } from '@/components/ui/TextField'
 import { Toggle } from '@/components/ui/Toggle'
 import { useFeatureGuides } from '@/hooks/useFeatureGuides'
+import { useOwnerSignIn } from '@/hooks/useOwnerSignIn'
 import { useSettings } from '@/hooks/useSettings'
 import { modeLabel, setAppearance, useAppearance } from '@/lib/appearance'
 import { cn } from '@/lib/cn'
@@ -50,6 +51,7 @@ function settingsForm(settings: SettingsMap): SettingsMap {
 
 export default function Settings() {
   useTranslation()
+  const { multiuser } = useOwnerSignIn()
   const [guidesVisible, setGuidesVisible] = useFeatureGuides()
   const [params] = useSearchParams()
   const { appearance } = useAppearance()
@@ -179,7 +181,7 @@ export default function Settings() {
       </SettingsGroup>
       )}
 
-      {section === 'general' && <OwnerSignInSettings />}
+      {section === 'general' && !multiuser && <OwnerSignInSettings />}
 
       {section === 'appearance' && <AppearanceSettings />}
 

@@ -20,7 +20,7 @@ PLAYLIST_URI = "https://listenbrainz.org/playlist/"
 PLAYLIST_EXTENSION = "https://musicbrainz.org/doc/jspf#playlist"
 TRACK_EXTENSION = "https://musicbrainz.org/doc/jspf#track"
 RECORDING_URI = "https://musicbrainz.org/recording/"
-USER_AGENT = "SoundPush/0.1.0 (https://github.com/ahnafnafee/songmirror/issues)"
+USER_AGENT = "SoundPush/0.1.0 (https://github.com/daring667/soundpush/issues)"
 
 
 def _retry_delay(headers):

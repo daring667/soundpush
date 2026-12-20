@@ -3,6 +3,10 @@ import { t } from '@/i18n'
 // production (FastAPI serves the built SPA); proxied through Vite in dev
 // (see vite.config.ts). No client-side base URL needed either way.
 import type {
+  AdminUserDetailResponse,
+  AdminUserSummary,
+  AdminUsersResponse,
+  AuthSession,
   FolderPickerConfig,
   FolderListing,
   Account,
@@ -13,6 +17,9 @@ import type {
   ImportJobResponse,
   ImportListResponse,
   ImportSearchResult,
+  LibraryAddInput,
+  LibraryPage,
+  LibraryTrack,
   LinkUpsertRequest,
   OkResponse,
   PlaylistBackupJob,
@@ -130,11 +137,79 @@ async function download(path: string, fallbackFilename: string): Promise<void> {
 const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
 
 export const api = {
-  profileSession: () => request<{ enabled: boolean; authenticated: boolean }>('/api/auth/session', { cache: 'no-store' }),
+  profileSession: () => request<AuthSession>('/api/auth/session', { cache: 'no-store' }),
   setupOwnerSignIn: (username: string, password: string, setupCode: string) =>
     request<void>('/api/auth/setup', json({ username, password, setup_code: setupCode })),
+  register: (username: string, password: string, display_name?: string) =>
+    request<{ user: AuthSession['user'] }>('/api/auth/register', json({ username, password, display_name })),
   signIn: (username: string, password: string) => request<void>('/api/auth/login', json({ username, password })),
   signOut: () => request<void>('/api/auth/logout', { method: 'POST' }),
+
+  // Personal Library
+  listLibrary: (params: { q?: string; provider?: string; offset?: number; limit?: number } = {}) => {
+    const query = new URLSearchParams()
+    if (params.q) query.set('q', params.q)
+    if (params.provider) query.set('provider', params.provider)
+    if (params.offset !== undefined) query.set('offset', String(params.offset))
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    const suffix = query.toString()
+    return request<LibraryPage>(`/api/library${suffix ? `?${suffix}` : ''}`)
+  },
+  addToLibrary: (tracks: LibraryAddInput | LibraryAddInput[]) =>
+    request<{ added: number; skipped: number; tracks: LibraryTrack[] }>(
+      '/api/library',
+      json(Array.isArray(tracks) ? { tracks } : tracks),
+    ),
+  importPlaylistToLibrary: (account: string, playlist_id: string) =>
+    request<{ added: number; skipped: number; playlist_name: string }>(
+      '/api/library/import-playlist',
+      json({ account, playlist_id }),
+    ),
+  updateLibraryTrack: (id: string, patch: Partial<LibraryAddInput>) =>
+    request<LibraryTrack>(`/api/library/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteLibraryTrack: (id: string) =>
+    request<OkResponse>(`/api/library/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  exportLibrary: (body: {
+    destination_account: string
+    destination_mode?: 'create' | 'append'
+    destination_playlist_id?: string | null
+    name?: string
+    description?: string
+    public?: boolean
+    track_ids?: string[]
+  }) => request<ImportJob>('/api/library/export', json(body)),
+
+  // Admin
+  adminListUsers: () => request<AdminUsersResponse>('/api/admin/users'),
+  adminGetUser: (userId: string) =>
+    request<AdminUserDetailResponse>(`/api/admin/users/${encodeURIComponent(userId)}`),
+  adminGetUserLibrary: (
+    userId: string,
+    params: { q?: string; provider?: string; offset?: number; limit?: number } = {},
+  ) => {
+    const query = new URLSearchParams()
+    if (params.q) query.set('q', params.q)
+    if (params.provider) query.set('provider', params.provider)
+    if (params.offset !== undefined) query.set('offset', String(params.offset))
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    const suffix = query.toString()
+    return request<LibraryPage>(
+      `/api/admin/users/${encodeURIComponent(userId)}/library${suffix ? `?${suffix}` : ''}`,
+    )
+  },
+  adminUpdateUser: (
+    userId: string,
+    patch: { role?: 'admin' | 'user'; disabled?: boolean; display_name?: string },
+  ) =>
+    request<AdminUserSummary>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  adminDeleteUser: (userId: string) =>
+    request<OkResponse>(`/api/admin/users/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
 
   // Accounts
   getAccounts: () => request<Account[]>('/api/accounts'),

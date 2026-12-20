@@ -1,6 +1,6 @@
 # SoundPush container image
 
-The official image is published to `ghcr.io/ahnafnafee/songmirror` for
+The official image is published to `ghcr.io/daring667/soundpush` for
 `linux/amd64` and `linux/arm64`. The package is public, so normal pulls do not
 require a GitHub login.
 
@@ -11,20 +11,20 @@ Install Docker with Compose v2.24 or newer. From the parent folder where you wan
 **Linux / macOS**
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.sh) && sh -c "$script" sh latest
+script=$(curl -fsSL https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.sh) && sh -c "$script" sh latest
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.ps1))) latest
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.ps1))) latest
 ```
 
 Replace the final `latest` with a release number such as `0.2.9` to pin the installation. The installer downloads the release's Compose file and records its image in `soundpush/.env`. For a numbered release, it checks the published commit image against the full release commit and builds from that commit if the matching image is unavailable. The first build may take several minutes.
 
 Run `cd soundpush` before using `docker compose ps`, `docker compose logs`, or `docker compose down`. For an existing installation, use its original directory. To update an installation that tracks `latest`, run `docker compose up -d --pull always`.
 
-To move a numbered installation onto `latest`, change only the `SOUNDPUSH_IMAGE` entry in its `.env` to `ghcr.io/ahnafnafee/songmirror:latest`, then run the update command in that directory. A shell-level `SOUNDPUSH_IMAGE` overrides the file. Clear that variable first with `unset SOUNDPUSH_IMAGE` in sh or `$env:SOUNDPUSH_IMAGE = $null` in PowerShell. To keep the current release pin, leave the file entry as it is.
+To move a numbered installation onto `latest`, change only the `SOUNDPUSH_IMAGE` entry in its `.env` to `ghcr.io/daring667/soundpush:latest`, then run the update command in that directory. A shell-level `SOUNDPUSH_IMAGE` overrides the file. Clear that variable first with `unset SOUNDPUSH_IMAGE` in sh or `$env:SOUNDPUSH_IMAGE = $null` in PowerShell. To keep the current release pin, leave the file entry as it is.
 
 If startup fails after creating the installation directory, enter it with `cd soundpush`. When both `compose.yaml` and `.env` are present, use `docker compose logs` to diagnose the failure, correct it, and retry with `docker compose up -d --no-build --pull never --wait`. To start over, run `docker compose down` if this install created a container, return to the parent directory, and rename the incomplete directory to keep its files before rerunning the installer.
 
@@ -199,7 +199,7 @@ For an existing SoundPush service, stop it from its original directory first
 and configure the new checkout to use the same data and music mounts before starting it.
 
 ```bash
-git clone https://github.com/ahnafnafee/songmirror.git
+git clone https://github.com/daring667/soundpush.git
 cd soundpush
 docker compose up -d --build
 ```
@@ -219,13 +219,13 @@ The publisher creates these references:
 Inspect a tag to obtain the multi-platform digest:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/ahnafnafee/songmirror:latest
+docker buildx imagetools inspect ghcr.io/daring667/soundpush:latest
 ```
 
 For repeatable deployments, put the digest from that output in `.env`:
 
 ```dotenv
-SOUNDPUSH_IMAGE=ghcr.io/ahnafnafee/songmirror@sha256:REPLACE_WITH_DIGEST
+SOUNDPUSH_IMAGE=ghcr.io/daring667/soundpush@sha256:REPLACE_WITH_DIGEST
 ```
 
 Then recreate the service:
@@ -242,14 +242,14 @@ docker compose up -d --pull always --force-recreate
 You can pull the image without Compose:
 
 ```bash
-docker pull ghcr.io/ahnafnafee/songmirror:latest
-docker image inspect ghcr.io/ahnafnafee/songmirror:latest
+docker pull ghcr.io/daring667/soundpush:latest
+docker image inspect ghcr.io/daring667/soundpush:latest
 ```
 
 A disposable smoke test is also possible:
 
 ```bash
-docker run --rm -p 8888:8080 ghcr.io/ahnafnafee/songmirror:latest
+docker run --rm -p 8888:8080 ghcr.io/daring667/soundpush:latest
 ```
 
 That command intentionally has no persistent volumes. Use the Compose setup for
@@ -263,9 +263,9 @@ digest. With GitHub CLI installed and authenticated to GHCR, verify it with:
 
 ```bash
 gh attestation verify \
-  oci://ghcr.io/ahnafnafee/songmirror:latest \
-  --repo ahnafnafee/songmirror \
-  --signer-workflow ahnafnafee/songmirror/.github/workflows/docker-publish.yml
+  oci://ghcr.io/daring667/soundpush:latest \
+  --repo daring667/soundpush \
+  --signer-workflow daring667/soundpush/.github/workflows/docker-publish.yml
 ```
 
 Verification proves which repository workflow attested the image. For a stable

@@ -7,10 +7,8 @@
 **अपनी प्लेलिस्ट सिंक रखें।**<br>
 अपने सर्वर पर शेड्यूल के अनुसार सिंक करें, किसी प्लेलिस्ट को एक बार कॉपी करें या Jellyfin के लिए संगीत की स्थानीय प्रति रखें। मुफ़्त और ओपन सोर्स।
 
-[![Docker से चलाएँ][docker-start-badge]](#quick-start)
-[![GHCR][registry-badge]][registry-link]
 
-[निर्देशित इंस्टॉलेशन](#guided-install) · [समर्थित सेवाएँ](#supported-services) · [विशेषताएँ](#features) · [स्क्रीनशॉट](guide.hi.md#screenshots) · [योगदान दें](#contributing) · [वेबसाइट][website-link]
+[निर्देशित इंस्टॉलेशन](#guided-install) · [समर्थित सेवाएँ](#supported-services) · [विशेषताएँ](#features) · [स्क्रीनशॉट](guide.hi.md#screenshots) · [वेबसाइट](https://daring667.github.io/soundpush/)
 
 <!-- LANGUAGE NAVIGATION -->
 <p align="center"><a href="../../README.md" lang="en">English</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.zh.md" lang="zh">简体中文</a> · <a href="README.fr.md" lang="fr">Français</a> · <a href="README.pt.md" lang="pt">Português</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ja.md" lang="ja">日本語</a> · <a href="README.hi.md" lang="hi">हिन्दी</a> · <a href="README.bn.md" lang="bn">বাংলা</a> · <a href="README.id.md" lang="id">Bahasa Indonesia</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.it.md" lang="it">Italiano</a> · <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.ru.md" lang="ru">Русский</a></p>
@@ -31,13 +29,13 @@
 **Linux / macOS**
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.sh) && sh -c "$script" sh latest
+script=$(curl -fsSL https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.sh) && sh -c "$script" sh latest
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.ps1))) latest
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.ps1))) latest
 ```
 
 किसी खास संस्करण को इंस्टॉल करने के लिए `latest` की जगह उसका नंबर लिखें, जैसे `0.2.9`। आगे के Docker Compose कमांड चलाने से पहले `cd soundpush` से इंस्टॉलेशन फ़ोल्डर में जाएँ।
@@ -83,32 +81,8 @@ script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main
 
 [इस्तेमाल की मार्गदर्शिका](guide.hi.md)
 
-<a id="contributing"></a>
-
-## योगदान दें
-
-सिंक से जुड़ी समस्या बताते समय शामिल संगीत सेवाओं और अपेक्षित परिणाम का ज़िक्र करें। आप कोड में सुधार, अनुवाद और दस्तावेज़ों को बेहतर बनाने में भी योगदान दे सकते हैं।
-
-[खुले मुद्दे देखें](https://github.com/ahnafnafee/songmirror/issues) · [संगीत सेवा जोड़ें](../adding-a-provider.md)
-
-<a id="top-contributors"></a>
-
-### प्रमुख योगदानकर्ता
-
-[![प्रमुख योगदानकर्ता](https://contrib.rocks/image?repo=ahnafnafee/songmirror&max=8&columns=8)](https://github.com/ahnafnafee/songmirror/graphs/contributors)
-
-[GitHub पर सभी योगदानकर्ता देखें](https://github.com/ahnafnafee/songmirror/graphs/contributors)
-
-[GitHub पर स्टार दें][stars-link] · [ऊपर जाएँ](#readme-top)
-
-<!-- LINK GROUP -->
-
-[docker-start-badge]: https://img.shields.io/badge/Docker-CE4512?logo=docker&logoColor=white&style=for-the-badge
-[registry-badge]: https://img.shields.io/badge/GHCR-27221F?logo=github&logoColor=white&style=for-the-badge
-[registry-link]: https://github.com/ahnafnafee/songmirror/pkgs/container/songmirror
-[ci-shield]: https://img.shields.io/github/actions/workflow/status/ahnafnafee/songmirror/ci.yml?branch=main&label=CI&style=flat-square
-[ci-link]: https://github.com/ahnafnafee/songmirror/actions/workflows/ci.yml
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/daring667/soundpush/ci.yml?branch=main&label=CI&style=flat-square
+[ci-link]: https://github.com/daring667/soundpush/actions/workflows/ci.yml
 [license-shield]: https://img.shields.io/badge/license-MIT-CE4512?style=flat-square
-[stars-shield]: https://img.shields.io/github/stars/ahnafnafee/songmirror?style=flat-square
-[stars-link]: https://github.com/ahnafnafee/songmirror/stargazers
-[website-link]: https://songmirror.ahnafnafee.dev/
+[stars-shield]: https://img.shields.io/github/stars/daring667/soundpush?style=flat-square
+[stars-link]: https://github.com/daring667/soundpush/stargazers

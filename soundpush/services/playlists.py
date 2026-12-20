@@ -826,7 +826,7 @@ class PlaylistService:
             result = _removal_result(len(positioned), removed)
             return {**result, "undo": _remember_clear(provider_id, playlist_id, [
                 (str(track_id), bool(track.get("unavailable"))) for track_id, track in zip(ids, entries)
-            ])}
+            ], data_dir=str(self._settings.data_dir))}
         except PlaylistServiceError:
             raise
         except Exception as exc:
@@ -843,6 +843,7 @@ class PlaylistService:
         if (
             record is None
             or record["expires"] < time.monotonic()
+            or record.get("data_dir") != str(self._settings.data_dir)
             or (record["account"], record["playlist"]) != (provider_id, str(playlist_id))
         ):
             raise PlaylistChangedError("This undo is no longer available.")
@@ -882,12 +883,13 @@ _CLEAR_UNDO = {}
 _UNDO_SECONDS = 30 * 60
 
 
-def _remember_clear(provider_id, playlist_id, entries):
+def _remember_clear(provider_id, playlist_id, entries, *, data_dir=""):
     now = time.monotonic()
     for token in [token for token, record in _CLEAR_UNDO.items() if record["expires"] < now]:
         _CLEAR_UNDO.pop(token, None)
     token = secrets.token_urlsafe(16)
     _CLEAR_UNDO[token] = {"account": provider_id, "playlist": str(playlist_id),
+                          "data_dir": data_dir,
                           "entries": entries, "expires": now + _UNDO_SECONDS}
     return token
 

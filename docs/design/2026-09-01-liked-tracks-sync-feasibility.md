@@ -1,8 +1,8 @@
 # Liked, favorite, and library tracks sync feasibility
 
 Date: 2026-09-01
-Issue: [#35 — Sync Spotify Liked Songs with TIDAL Favorites](https://github.com/ahnafnafee/songmirror/issues/35)
-Repository baseline: [`cf167408`](https://github.com/ahnafnafee/songmirror/tree/cf16740878f6144545d61b4641f4e61b0574ca28)
+Issue: [#35 — Sync Spotify Liked Songs with TIDAL Favorites](https://github.com/daring667/soundpush/issues/35)
+Repository baseline: [`cf167408`](https://github.com/daring667/soundpush/tree/cf16740878f6144545d61b4641f4e61b0574ca28)
 
 ## Verdict
 
@@ -47,7 +47,7 @@ There are also hard distribution constraints. TIDAL prohibits transferring data 
 
 ## Fit with SoundPush
 
-This is a collection problem, not a playlist-discovery bug. Every current target implements the playlist-shaped [`MirrorTarget`](https://github.com/ahnafnafee/songmirror/blob/cf16740878f6144545d61b4641f4e61b0574ca28/songmirror/engine/targets/base.py#L46), and provider `list_playlists()` methods only enumerate playlists. That is why Spotify Liked Songs and TIDAL Favorites are absent.
+This is a collection problem, not a playlist-discovery bug. Every current target implements the playlist-shaped [`MirrorTarget`](https://github.com/daring667/soundpush/blob/main/soundpush/engine/targets/base.py#L46), and provider `list_playlists()` methods only enumerate playlists. That is why Spotify Liked Songs and TIDAL Favorites are absent.
 
 The reconciliation core is already a good fit. It canonicalizes physical entries into unique membership, merges per-provider set deltas, guards destructive reads, and uses `added_at` when available for deterministic addition order. Favorite collections are naturally unique sets, so they avoid playlist duplicate-occurrence complexity.
 

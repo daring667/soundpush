@@ -7,10 +7,8 @@
 **Keep your playlists in sync.**<br>
 Self-host scheduled syncs, copy a playlist once, or keep a local music mirror for Jellyfin. Free and open source.
 
-[![Run with Docker][docker-start-badge]](#quick-start)
-[![GHCR][registry-badge]][registry-link]
 
-[Guided installs](#guided-install) · [Supported services](#supported-services) · [Features](#features) · [Screenshots](docs/user-guide.md#screenshots) · [Contributing](#contributing) · [Website][website-link]
+[Guided installs](#guided-install) · [Supported services](#supported-services) · [Features](#features) · [Screenshots](docs/user-guide.md#screenshots) · [Website](https://daring667.github.io/soundpush/)
 
 <!-- LANGUAGE NAVIGATION -->
 <p align="center"><a href="./README.md" lang="en">English</a> · <a href="docs/i18n/README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="docs/i18n/README.tr.md" lang="tr">Türkçe</a> · <a href="docs/i18n/README.es.md" lang="es">Español</a> · <a href="docs/i18n/README.zh.md" lang="zh">简体中文</a> · <a href="docs/i18n/README.fr.md" lang="fr">Français</a> · <a href="docs/i18n/README.pt.md" lang="pt">Português</a> · <a href="docs/i18n/README.de.md" lang="de">Deutsch</a> · <a href="docs/i18n/README.ja.md" lang="ja">日本語</a> · <a href="docs/i18n/README.hi.md" lang="hi">हिन्दी</a> · <a href="docs/i18n/README.bn.md" lang="bn">বাংলা</a> · <a href="docs/i18n/README.id.md" lang="id">Bahasa Indonesia</a> · <a href="docs/i18n/README.ko.md" lang="ko">한국어</a> · <a href="docs/i18n/README.it.md" lang="it">Italiano</a> · <a href="docs/i18n/README.vi.md" lang="vi">Tiếng Việt</a> · <a href="docs/i18n/README.ru.md" lang="ru">Русский</a></p>
@@ -31,13 +29,13 @@ Self-host scheduled syncs, copy a playlist once, or keep a local music mirror fo
 **Linux / macOS**
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.sh) && sh -c "$script" sh latest
+script=$(curl -fsSL https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.sh) && sh -c "$script" sh latest
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.ps1))) latest
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.ps1))) latest
 ```
 
 For a specific release, replace `latest` with its version, for example `0.2.9`. Run subsequent Docker Compose commands from the installation directory with `cd soundpush`.
@@ -82,3 +80,9 @@ Open **Accounts → Add account** and search for a service.
 - [Playlist metadata backups](docs/user-guide.md#playlist-metadata-backups) · [Saved album transfers](docs/saved-albums.md) · [Local download mirror (Jellyfin)](docs/user-guide.md#local-download-mirror-jellyfin)
 
 [User guide](docs/user-guide.md)
+
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/daring667/soundpush/ci.yml?branch=main&label=CI&style=flat-square
+[ci-link]: https://github.com/daring667/soundpush/actions/workflows/ci.yml
+[license-shield]: https://img.shields.io/badge/license-MIT-CE4512?style=flat-square
+[stars-shield]: https://img.shields.io/github/stars/daring667/soundpush?style=flat-square
+[stars-link]: https://github.com/daring667/soundpush/stargazers

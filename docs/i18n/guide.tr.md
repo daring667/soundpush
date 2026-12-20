@@ -74,13 +74,13 @@ Otomatik yeniden başlatmalarla kalıcı bir kurulum için:
 **Linux / macOS**
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.sh) && sh -c "$script" sh latest
+script=$(curl -fsSL https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.sh) && sh -c "$script" sh latest
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.ps1))) latest
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.ps1))) latest
 ```
 
 Belirli bir sürümü yüklemek için `latest` yerine sürüm numarasını yazın, örneğin `0.2.9`. Sonraki Docker Compose komutlarını çalıştırmadan önce `cd soundpush` ile kurulum dizinine geçin.
@@ -90,7 +90,7 @@ Belirli bir sürümü yüklemek için `latest` yerine sürüm numarasını yazı
 Veya depoyu klonlamadan genel GHCR görüntüsünü doğrudan deneyin:
 
 ```bash
-docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/ahnafnafee/songmirror:latest
+docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/daring667/soundpush:latest
 ```
 
 Ardından **`http://localhost:8888`** adresini açın ve servislerinizi tarayıcıdan bağlayın. Compose kurulumunun başlaması için **`.env` dosyasına gerek yoktur**. Web uygulamasında girdiğiniz müzik hizmeti ayarları `./data` dizinine kaydedilir.
@@ -100,7 +100,7 @@ Doğrudan `docker run` seçeneği tek kullanımlıktır: `docker stop soundpush`
 Docker olmadan çalıştırmayı mı tercih edersiniz?
 
 ```bash
-git clone https://github.com/ahnafnafee/songmirror.git
+git clone https://github.com/daring667/soundpush.git
 cd soundpush
 uv sync
 uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http://127.0.0.1:8080
@@ -116,9 +116,9 @@ Kullanıcı adı ve parola istemek için **Ayarlar → Genel → SAHİP OTURUMU*
 
 | | |
 | --- | --- |
-| [Render](https://render.com/deploy?repo=https://github.com/ahnafnafee/songmirror) | Kalıcı diskli yönetilen barındırma. Kurulum sihirbazında bir sahip kullanıcı adı ve parola belirle. Render, sunucu ve depolama için ücret alır. |
-| [CapRover](https://songmirror.ahnafnafee.dev/deploy/caprover.yml) | One-Click Apps → Template bölümünde şablonu yapıştır, sahip bilgilerini gir ve dağıtımdan sonra HTTPS’yi aç. |
-| [Portainer](https://songmirror.ahnafnafee.dev/deploy/portainer.yml) | Docker Standalone’da bir yığın ekle, dosyayı yükle ve ortam değişkenlerinde sahip bilgileriyle sunucu adresini belirle. |
+| [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | Kalıcı diskli yönetilen barındırma. Kurulum sihirbazında bir sahip kullanıcı adı ve parola belirle. Render, sunucu ve depolama için ücret alır. |
+| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | One-Click Apps → Template bölümünde şablonu yapıştır, sahip bilgilerini gir ve dağıtımdan sonra HTTPS’yi aç. |
+| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | Docker Standalone’da bir yığın ekle, dosyayı yükle ve ortam değişkenlerinde sahip bilgileriyle sunucu adresini belirle. |
 
 <a id="app-language"></a>
 
@@ -217,7 +217,7 @@ SoundPush; manuel olarak tek tek şarkı eklemeye, kopyalamaya ya da kitaplığ�
 
 ## 🐳 Kesintisiz çalışma: Docker
 
-Docker konteyneri önerilen dağıtım yöntemidir: web arayüzünü sunar, senkronizasyonlarınızı kendi zaman planlarına göre yürütür ve ana makineyle birlikte otomatik olarak yeniden başlar. Compose, **`ghcr.io/ahnafnafee/songmirror:latest`** imajını çeker, **`soundpush`** adıyla çalıştırır ve tüm kimlik doğrulama ile önbellekleri `./data` dizininde saklar.
+Docker konteyneri önerilen dağıtım yöntemidir: web arayüzünü sunar, senkronizasyonlarınızı kendi zaman planlarına göre yürütür ve ana makineyle birlikte otomatik olarak yeniden başlar. Compose, **`ghcr.io/daring667/soundpush:latest`** imajını çeker, **`soundpush`** adıyla çalıştırır ve tüm kimlik doğrulama ile önbellekleri `./data` dizininde saklar.
 
 ```bash
 mkdir -p data downloads
@@ -243,7 +243,7 @@ SoundPush daha sonra `https://music.example.com/oauth/spotify/callback` adresini
 
 | | |
 | --- | --- |
-| **İmaj** | `ghcr.io/ahnafnafee/songmirror:latest`, AMD64 ve ARM64'yi destekler. Her yapı aynı zamanda işleme özel bir `sha-...` etiketiyle yayınlanır; `v1.2.3` gibi Git etiketleri ayrıca `1.2.3`, `1.2` ve `1` yayınlar. Değişmez bir özeti sabitlemek için [konteyner görseli kılavuzu](../docker-image.md) bölümüne bakın. |
+| **İmaj** | `ghcr.io/daring667/soundpush:latest`, AMD64 ve ARM64'yi destekler. Her yapı aynı zamanda işleme özel bir `sha-...` etiketiyle yayınlanır; `v1.2.3` gibi Git etiketleri ayrıca `1.2.3`, `1.2` ve `1` yayınlar. Değişmez bir özeti sabitlemek için [konteyner görseli kılavuzu](../docker-image.md) bölümüne bakın. |
 | **Port** | Kullanıcı arayüzü ana makinede **8888** portunda yayınlanır (`8888:8080`'deki `docker-compose.yml` eşlemesi; çakışıyorsa ana bilgisayar tarafını değiştirin). Bu HTTP bağlantı noktasını özel tutun. Uzaktan erişim için HTTPS ters vekil sunucusu kullanın. |
 | **Kalıcılık** | `./data` kimlik bilgilerini, belirteçleri, önbellekleri, şarkı arşivini ve planlanmış çalma listesi anlık görüntülerini `playlist_backups/` altında tutar. Yeniden yapılandırmalarda kurulumunuzu ve arşivlerinizi korumak için yedekleyin. |
 | **İndirmeler** | `DOWNLOAD_DIR`'yi (`.env`'de veya kabuğunuzda) ana müzik dizininize (örneğin `F:\Torrent\Music`) ayarlayın; compose bağlama onu `/music`'ye bağlar. Docker'den `JELLYFIN_URL`'yi `http://host.docker.internal:8096`'ye ayarlayın. |
@@ -652,7 +652,7 @@ frontend/       # React + Vite SPA (built and served by the API in production)
 
 ## 📄 Lisans
 
-Telif Hakkı © 2026 [Ahnaf An Nafee](https://github.com/ahnafnafee).<br/>
+Telif Hakkı © 2026 [SoundPush contributors](https://github.com/daring667).<br/>
 Bu proje [MIT](../../LICENSE) lisanslıdır.
 
 [GitHub’da yıldız ver][stars-link] · [Başa dön](#readme-top)
@@ -661,10 +661,10 @@ Bu proje [MIT](../../LICENSE) lisanslıdır.
 
 [docker-start-badge]: https://img.shields.io/badge/Docker-CE4512?logo=docker&logoColor=white&style=for-the-badge
 [registry-badge]: https://img.shields.io/badge/GHCR-27221F?logo=github&logoColor=white&style=for-the-badge
-[registry-link]: https://github.com/ahnafnafee/songmirror/pkgs/container/songmirror
-[ci-shield]: https://img.shields.io/github/actions/workflow/status/ahnafnafee/songmirror/ci.yml?branch=main&label=CI&style=flat-square
-[ci-link]: https://github.com/ahnafnafee/songmirror/actions/workflows/ci.yml
+[registry-link]: https://github.com/daring667/soundpush/pkgs/container/soundpush
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/daring667/soundpush/ci.yml?branch=main&label=CI&style=flat-square
+[ci-link]: https://github.com/daring667/soundpush/actions/workflows/ci.yml
 [license-shield]: https://img.shields.io/badge/license-MIT-CE4512?style=flat-square
-[stars-shield]: https://img.shields.io/github/stars/ahnafnafee/songmirror?style=flat-square
-[stars-link]: https://github.com/ahnafnafee/songmirror/stargazers
-[website-link]: https://songmirror.ahnafnafee.dev/
+[stars-shield]: https://img.shields.io/github/stars/daring667/soundpush?style=flat-square
+[stars-link]: https://github.com/daring667/soundpush/stargazers
+[website-link]: https://daring667.github.io/soundpush/

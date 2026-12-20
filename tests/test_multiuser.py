@@ -1,0 +1,350 @@
+"""Multi-user mode: auth, workspace isolation, library, admin, and 4-provider restriction."""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from soundpush.engine.logs import Event
+from soundpush.providers import SUPPORTED_PROVIDER_SET
+from soundpush.services.settings import SettingsStore
+from soundpush.web import create_app
+
+HEADERS = {"X-SoundPush-Request": "1"}
+
+
+@pytest.fixture
+def multi_app(tmp_path, monkeypatch):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html><head></head><body>SoundPush</body></html>")
+    monkeypatch.setattr("soundpush.web._DIST", dist)
+    return create_app(
+        settings=SettingsStore(dir=tmp_path / "data", project_env=False),
+        multiuser=True,
+    )
+
+
+def _register(client: TestClient, username: str, password: str = "friend-pass-123", display_name: str = ""):
+    payload = {"username": username, "password": password}
+    if display_name:
+        payload["display_name"] = display_name
+    return client.post("/api/auth/register", headers=HEADERS, json=payload)
+
+
+def _login(client: TestClient, username: str, password: str = "friend-pass-123"):
+    return client.post(
+        "/api/auth/login",
+        headers=HEADERS,
+        json={"username": username, "password": password},
+    )
+
+
+def test_first_user_is_admin_and_auth_boundaries(multi_app):
+    with TestClient(multi_app) as client:
+        sess = client.get("/api/auth/session")
+        assert sess.status_code == 200
+        assert sess.json()["enabled"] is True
+        assert sess.json()["authenticated"] is False
+        assert sess.json()["multiuser"] is True
+        assert set(sess.json()["providers"]) == SUPPORTED_PROVIDER_SET
+
+        for method, path in (
+            ("GET", "/api/accounts"),
+            ("GET", "/api/library"),
+            ("GET", "/api/admin/users"),
+            ("GET", "/events"),
+        ):
+            r = client.request(method, path, headers=HEADERS)
+            assert r.status_code == 401
+            assert r.headers["x-soundpush-auth-required"] == "1"
+
+        # Mutation without X-SoundPush-Request header is rejected.
+        assert client.post("/api/auth/register", json={"username": "alice", "password": "friend-pass-123"}).status_code == 403
+
+        # Invalid username / short password.
+        assert _register(client, "a", "friend-pass-123").status_code == 422
+        assert _register(client, "alice", "short").status_code == 422
+
+        r1 = _register(client, "Alice", "friend-pass-123", display_name="Alice M")
+        assert r1.status_code == 201
+        u1 = r1.json()["user"]
+        assert u1["role"] == "admin"
+        assert u1["display_name"] == "Alice M"
+
+        # Case-insensitive duplicate fails.
+        client.cookies.clear()
+        assert _register(client, "alice", "friend-pass-123").status_code == 409
+        r2 = _register(client, "bob", "friend-pass-123")
+        assert r2.status_code == 201
+        assert r2.json()["user"]["role"] == "user"
+        assert client.get("/api/admin/users").status_code == 403
+
+
+def test_user_workspace_isolation_and_provider_restriction(multi_app, tmp_path, monkeypatch):
+    with TestClient(multi_app) as client:
+        alice = _register(client, "alice").json()["user"]
+        alice_cookies = dict(client.cookies)
+        client.cookies.clear()
+        bob = _register(client, "bob").json()["user"]
+        bob_cookies = dict(client.cookies)
+
+        # Only the 4 supported providers are exposed.
+        client.cookies.clear()
+        client.cookies.update(alice_cookies)
+        alice_accounts = client.get("/api/accounts").json()
+        assert {a["provider"] for a in alice_accounts} == SUPPORTED_PROVIDER_SET
+
+        for bad_provider in ("tidal", "apple", "lastfm", "jellyfin", "deezer"):
+            assert client.post(
+                "/api/accounts", headers=HEADERS, json={"provider": bad_provider, "label": "X"}
+            ).status_code == 422
+            assert client.get(f"/api/playlists?provider={bad_provider}").status_code == 422
+            assert client.post(
+                "/api/syncs",
+                headers=HEADERS,
+                json={"name": "Bad", "mode": "oneway", "source": bad_provider, "providers": bad_provider},
+            ).status_code == 422
+
+        # Settings isolation.
+        assert client.put("/api/settings", headers=HEADERS, json={"DISPLAY_NAME": "Alice Space"}).status_code == 200
+        client.cookies.clear()
+        client.cookies.update(bob_cookies)
+        assert client.put("/api/settings", headers=HEADERS, json={"DISPLAY_NAME": "Bob Space"}).status_code == 200
+        assert client.get("/api/settings").json()["DISPLAY_NAME"] == "Bob Space"
+        client.cookies.clear()
+        client.cookies.update(alice_cookies)
+        assert client.get("/api/settings").json()["DISPLAY_NAME"] == "Alice Space"
+
+        # Account profile credentials & file paths isolation.
+        assert client.post(
+            "/api/accounts/spotify/config",
+            headers=HEADERS,
+            json={"SPOTIFY_SP_DC": "alice-secret-cookie"},
+        ).status_code == 200
+        client.cookies.clear()
+        client.cookies.update(bob_cookies)
+        assert client.post(
+            "/api/accounts/spotify/config",
+            headers=HEADERS,
+            json={"SPOTIFY_SP_DC": "bob-secret-cookie"},
+        ).status_code == 200
+
+        ws_alice = multi_app.state.workspaces._workspaces[alice["id"]]
+        ws_bob = multi_app.state.workspaces._workspaces[bob["id"]]
+        assert ws_alice.data_dir != ws_bob.data_dir
+        assert ws_alice.account_profiles.settings_for("spotify").get("SPOTIFY_SP_DC") == "alice-secret-cookie"
+        assert ws_bob.account_profiles.settings_for("spotify").get("SPOTIFY_SP_DC") == "bob-secret-cookie"
+
+        env_a = ws_alice.account_profiles.settings_for("spotify").environment()
+        env_b = ws_bob.account_profiles.settings_for("spotify").environment()
+        assert env_a["SPOTIFY_TOKEN_CACHE"] != env_b["SPOTIFY_TOKEN_CACHE"]
+        assert env_a["SPOTIFY_SP_DC_FILE"] != env_b["SPOTIFY_SP_DC_FILE"]
+
+        # Switching active Spotify default profiles across users resets spotify_cookie session.
+        from soundpush.engine import spotify_cookie
+        resets = []
+        monkeypatch.setattr(spotify_cookie, "reset_session", lambda: resets.append(True))
+        with ws_alice.account_profiles.activate("spotify"):
+            assert os.environ["SPOTIFY_SP_DC"] == "alice-secret-cookie"
+        with ws_bob.account_profiles.activate("spotify"):
+            assert os.environ["SPOTIFY_SP_DC"] == "bob-secret-cookie"
+        assert len(resets) == 2
+
+        # FolderBrowser isolates users from each other.
+        client.cookies.clear()
+        client.cookies.update(alice_cookies)
+        assert client.get(f"/api/folders?path={ws_bob.data_dir}").status_code == 422
+
+        # Sync jobs isolation.
+        assert client.post(
+            "/api/syncs",
+            headers=HEADERS,
+            json={"name": "Alice Sync", "mode": "oneway", "source": "spotify", "providers": "spotify,yandex"},
+        ).status_code == 200
+        assert len(client.get("/api/syncs").json()) == 1
+        client.cookies.clear()
+        client.cookies.update(bob_cookies)
+        assert len(client.get("/api/syncs").json()) == 0
+
+        # EventBus log dispatch stays scoped to the active workspace.
+        with multi_app.state.workspaces.use_workspace(ws_alice):
+            multi_app.state.workspaces.dispatch_log_event(Event(time.time(), "note", "spotify", "alice-only-msg"))
+        client.get("/health")
+        assert any(e.message == "alice-only-msg" for e in ws_alice.bus.recent())
+        assert not any(e.message == "alice-only-msg" for e in ws_bob.bus.recent())
+
+
+def test_personal_library_crud_import_and_export(multi_app, monkeypatch):
+    with TestClient(multi_app) as client:
+        _register(client, "alice")
+        alice_cookies = dict(client.cookies)
+        client.cookies.clear()
+        _register(client, "bob")
+        bob_cookies = dict(client.cookies)
+
+        client.cookies.clear()
+        client.cookies.update(alice_cookies)
+
+        # Add tracks (with deduplication).
+        res = client.post(
+            "/api/library",
+            headers=HEADERS,
+            json={
+                "tracks": [
+                    {"title": "Midnight City", "artist": "M83", "provider": "spotify", "track_id": "sp1", "isrc": "FR123"},
+                    {"title": "Midnight City", "artist": "M83", "provider": "spotify", "track_id": "sp1"},
+                    {"title": "Группа крови", "artist": "Кино", "provider": "yandex", "track_id": "ya1"},
+                ]
+            },
+        )
+        assert res.status_code == 201
+        assert res.json()["added"] == 2
+        assert res.json()["skipped"] == 1
+
+        # Bob's library is empty.
+        client.cookies.clear()
+        client.cookies.update(bob_cookies)
+        assert client.get("/api/library").json()["total"] == 0
+
+        client.cookies.clear()
+        client.cookies.update(alice_cookies)
+
+        # Search & filter.
+        listing = client.get("/api/library?q=Кино").json()
+        assert listing["total"] == 1
+        track_id = listing["tracks"][0]["id"]
+
+        # Update track.
+        upd = client.patch(
+            f"/api/library/{track_id}",
+            headers=HEADERS,
+            json={"notes": "Классика"},
+        )
+        assert upd.status_code == 200
+        assert upd.json()["notes"] == "Классика"
+
+        # Import from a connected playlist.
+        from soundpush.services.playlists import PlaylistService
+        monkeypatch.setattr(
+            PlaylistService,
+            "detail",
+            lambda self, account, pid: {
+                "id": pid,
+                "name": "Liked Vibe",
+                "provider": "yandex",
+                "tracks": [
+                    {"id": "ya2", "name": "Кукушка", "artist": "Кино", "album": "Чёрный альбом"},
+                    {"id": "ya1", "name": "Группа крови", "artist": "Кино"},
+                ],
+            },
+        )
+        imp = client.post(
+            "/api/library/import-playlist",
+            headers=HEADERS,
+            json={"account": "yandex", "playlist_id": "pl-1"},
+        )
+        assert imp.status_code == 201
+        assert imp.json()["added"] == 1
+        assert imp.json()["skipped"] == 1
+
+        # Export to playlist via ImportService.
+        alice_ws = next(iter(multi_app.state.workspaces._workspaces.values()))
+        started = []
+
+        async def fake_start_matching(job_id: str):
+            started.append(job_id)
+            row = alice_ws.imports._with_conn(lambda conn: alice_ws.imports.archive.get_import_job(conn, job_id))
+            return alice_ws.imports._job_from_row(row)
+
+        monkeypatch.setattr(alice_ws.imports, "start_matching", fake_start_matching)
+        exp = client.post(
+            "/api/library/export",
+            headers=HEADERS,
+            json={
+                "destination_account": "spotify",
+                "destination_mode": "create",
+                "name": "From My Library",
+            },
+        )
+        assert exp.status_code == 201
+        assert exp.json()["total_tracks"] == 3
+        assert exp.json()["destination_name"] == "From My Library"
+        assert len(started) == 1
+
+        # Delete track.
+        assert client.delete(f"/api/library/{track_id}", headers=HEADERS).status_code == 200
+        assert client.get("/api/library").json()["total"] == 2
+
+
+def test_admin_user_management_and_secret_redaction(multi_app):
+    with TestClient(multi_app) as client:
+        admin = _register(client, "owner").json()["user"]
+        admin_cookies = dict(client.cookies)
+        client.cookies.clear()
+        friend = _register(client, "friend").json()["user"]
+        friend_cookies = dict(client.cookies)
+
+        # Friend saves a secret in Spotify config and a track in library.
+        assert client.post(
+            "/api/accounts/spotify/config",
+            headers=HEADERS,
+            json={"SPOTIFY_SP_DC": "super-secret-sp-dc-value"},
+        ).status_code == 200
+        assert client.patch(
+            "/api/accounts/spotify",
+            headers=HEADERS,
+            json={"label": "Мой Spotify"},
+        ).status_code == 200
+        assert client.post(
+            "/api/library",
+            headers=HEADERS,
+            json={"title": "Track One", "artist": "Artist One"},
+        ).status_code == 201
+
+        client.cookies.clear()
+        client.cookies.update(admin_cookies)
+
+        overview = client.get("/api/admin/users").json()
+        assert overview["summary"]["total_users"] == 2
+        assert overview["summary"]["total_saved_tracks"] == 1
+
+        detail = client.get(f"/api/admin/users/{friend['id']}")
+        assert detail.status_code == 200
+        assert "super-secret-sp-dc-value" not in detail.text
+        payload = detail.json()
+        assert payload["user"]["saved_tracks_count"] == 1
+        assert any(a["label"] == "Мой Spotify" and a["configured"] is True for a in payload["accounts"])
+        assert payload["library"]["total"] == 1
+
+        # Admin cannot demote, disable, or delete themselves.
+        assert client.patch(f"/api/admin/users/{admin['id']}", headers=HEADERS, json={"disabled": True}).status_code == 400
+        assert client.patch(f"/api/admin/users/{admin['id']}", headers=HEADERS, json={"role": "user"}).status_code == 400
+        assert client.delete(f"/api/admin/users/{admin['id']}", headers=HEADERS).status_code == 400
+
+        # Disable friend revokes friend's active session immediately.
+        assert client.patch(f"/api/admin/users/{friend['id']}", headers=HEADERS, json={"disabled": True}).status_code == 200
+        client.cookies.clear()
+        client.cookies.update(friend_cookies)
+        assert client.get("/api/library").status_code == 401
+        assert _login(client, "friend").status_code == 403
+
+        # Re-enable and promote friend, then delete friend & verify workspace cleanup.
+        client.cookies.clear()
+        client.cookies.update(admin_cookies)
+        assert client.patch(f"/api/admin/users/{friend['id']}", headers=HEADERS, json={"disabled": False, "role": "admin"}).status_code == 200
+        client.cookies.clear()
+        assert _login(client, "friend").status_code == 200
+
+        client.cookies.clear()
+        client.cookies.update(admin_cookies)
+        friend_dir = multi_app.state.workspaces.users_root / friend["id"]
+        assert friend_dir.exists()
+        assert client.delete(f"/api/admin/users/{friend['id']}", headers=HEADERS).status_code == 200
+        assert not friend_dir.exists()
+        assert client.get(f"/api/admin/users/{friend['id']}").status_code == 404

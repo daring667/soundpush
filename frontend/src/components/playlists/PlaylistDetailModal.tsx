@@ -3,6 +3,7 @@ import { t, useTranslation } from '@/i18n'
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import {
   LuArrowDownUp,
+  LuBookMarked,
   LuChevronLeft,
   LuChevronRight,
   LuExternalLink,
@@ -16,6 +17,7 @@ import {
 } from 'react-icons/lu'
 
 import { api, ApiError, errorMessage } from '@/api'
+import { useOwnerSignIn } from '@/hooks/useOwnerSignIn'
 import { usePlaylistDetail } from '@/hooks/usePlaylistDetail'
 import { cn } from '@/lib/cn'
 import { formatDuration, formatTrackCount } from '@/lib/format'
@@ -85,6 +87,7 @@ interface PlaylistDetailModalProps {
  * when opened; search is deferred so thousand-track playlists stay responsive. */
 export function PlaylistDetailModal({ account, playlist, onClose, onChanged }: PlaylistDetailModalProps) {
   useTranslation()
+  const { multiuser } = useOwnerSignIn()
   const provider = account?.id ?? null
   const playlistId = playlist?.id ?? null
   const { detail, loading, refreshing, loadingMore, error, refresh } = usePlaylistDetail(
@@ -92,6 +95,8 @@ export function PlaylistDetailModal({ account, playlist, onClose, onChanged }: P
     playlistId,
     playlist?.count,
   )
+  const [savingToLibrary, setSavingToLibrary] = useState(false)
+  const [librarySavedNote, setLibrarySavedNote] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [confirming, setConfirming] = useState<string | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
@@ -131,8 +136,27 @@ export function PlaylistDetailModal({ account, playlist, onClose, onChanged }: P
     setClearConfirming(false)
     setUndo(null)
     setRestoreNote(null)
+    setLibrarySavedNote(null)
     setEditingDetails(false)
   }, [provider, playlistId])
+
+  async function saveToLibrary() {
+    if (!provider || !playlistId) return
+    setSavingToLibrary(true)
+    setEditError(null)
+    setLibrarySavedNote(null)
+    try {
+      const res = await api.importPlaylistToLibrary(provider, playlistId)
+      setLibrarySavedNote(t("Saved {{added}} tracks to Library ({{skipped}} already saved).", {
+        added: res.added,
+        skipped: res.skipped,
+      }))
+    } catch (err) {
+      setEditError(errorMessage(err))
+    } finally {
+      setSavingToLibrary(false)
+    }
+  }
 
   const orderedTracks = useMemo(() => {
     if (!detail) return []
@@ -391,6 +415,17 @@ export function PlaylistDetailModal({ account, playlist, onClose, onChanged }: P
             >
               {t("Refresh")}
             </Button>
+            {multiuser ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<LuBookMarked className="size-3.5" aria-hidden="true" />}
+                loading={savingToLibrary}
+                onClick={() => void saveToLibrary()}
+              >
+                {t("Save to Library")}
+              </Button>
+            ) : null}
             {clearableCount > 0 ? (
               <Button
                 ref={clearButtonRef}
@@ -416,6 +451,12 @@ export function PlaylistDetailModal({ account, playlist, onClose, onChanged }: P
             ) : null}
           </div>
         </div>
+
+        {librarySavedNote && (
+          <p role="status" className="rounded-control bg-success-soft px-3 py-2 text-xs text-success">
+            {librarySavedNote}
+          </p>
+        )}
 
         {clearConfirming && clearableCount > 0 ? (
           <div

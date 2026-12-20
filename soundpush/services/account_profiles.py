@@ -230,7 +230,7 @@ class ProfileSettings:
         values = self._local.load()
         if self.profile.is_default:
             values.update(self._fallback_values() if fallback is None else fallback)
-        if not self.profile.is_default or self.profile.provider in {"soundcloud", "anghami"}:
+        if getattr(self._profiles, "_isolated_env", False) or not self.profile.is_default or self.profile.provider in {"soundcloud", "anghami"}:
             root = self.data_dir
             for key, filename in _FILE_DEFAULTS.get(self.profile.provider, {}).items():
                 values.setdefault(key, str(root / filename))
@@ -257,19 +257,34 @@ class ProfileSettings:
                 for key in keys
                 if key in root
             }
-            for key in keys:
-                if key not in values and key in os.environ:
-                    values[key] = os.environ[key]
+            if getattr(self._profiles, "_isolated_env", False):
+                base = self._profiles._base_environment
+                for key in keys:
+                    if key not in values and key in base:
+                        values[key] = base[key]
+            else:
+                for key in keys:
+                    if key not in values and key in os.environ:
+                        values[key] = os.environ[key]
             return values
 
 
 class AccountProfileStore:
     """The profile persistence, migration, and runtime-selection module."""
 
-    def __init__(self, settings: SettingsStore, providers=None):
+    def __init__(self, settings: SettingsStore, providers=None, *, base_environment=None):
         self.settings = settings
         self._providers = tuple(providers or PROVIDER_KEYS)
-        self.capture_environment()
+        self._isolated_env = base_environment is not None
+        if self._isolated_env:
+            self._base_environment = {
+                key: str(base_environment[key])
+                for provider in self._providers
+                for key in PROVIDER_KEYS[provider]
+                if key in base_environment
+            }
+        else:
+            self.capture_environment()
         self._path = Path(settings.data_dir) / "profiles.json"
         self._profiles_dir = Path(settings.data_dir) / "profiles"
         self._profiles_dir.mkdir(parents=True, exist_ok=True)
@@ -362,6 +377,8 @@ class AccountProfileStore:
 
     def capture_environment(self):
         """Retain deployment defaults before temporary profile activation."""
+        if getattr(self, "_isolated_env", False):
+            return
         environment = os.environ.copy()
         self._base_environment = {
             key: environment[key] for provider in self._providers
@@ -477,22 +494,27 @@ class AccountProfileStore:
         if profile is None:
             raise KeyError(f"unknown account profile: {identity}")
         with _ENV_LOCK:
-            keys = PROVIDER_KEYS[profile.provider]
+            keys = set(PROVIDER_KEYS[profile.provider])
             # Compute the default profile's environment only after taking the
             # lock. Its legacy fallback reads the process environment, which
             # may otherwise momentarily contain another active profile.
             values = self.settings_for(profile.id).environment()
+            if self._isolated_env:
+                keys |= {"SOUNDPUSH_DATA_DIR", "SOUNDPUSH_ENV_FILE"}
+                values["SOUNDPUSH_DATA_DIR"] = str(self.settings.data_dir)
+                values["SOUNDPUSH_ENV_FILE"] = str(self.settings.env_path)
             previous = {key: os.environ.get(key) for key in keys}
             for key in keys:
                 os.environ.pop(key, None)
             for key, value in values.items():
                 if key in keys and value != "":
                     os.environ[key] = value
-            if profile.provider == "spotify" and _ACTIVE_SPOTIFY_PROFILE != profile.id:
+            active_key = (str(self.settings.data_dir), profile.id)
+            if profile.provider == "spotify" and _ACTIVE_SPOTIFY_PROFILE != active_key:
                 from ..engine import spotify_cookie
 
                 spotify_cookie.reset_session()
-                _ACTIVE_SPOTIFY_PROFILE = profile.id
+                _ACTIVE_SPOTIFY_PROFILE = active_key
             try:
                 yield profile
             finally:

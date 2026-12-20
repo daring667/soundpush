@@ -35,5 +35,5 @@ export function detectBrowserLanguage(
     const language = normalizeLanguage(preference)
     if (language) return language
   }
-  return 'en'
+  return 'ru'
 }

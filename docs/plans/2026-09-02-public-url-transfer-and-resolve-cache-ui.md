@@ -2,7 +2,7 @@
 
 **Status:** COMPLETED
 **Spec:** [`docs/design/2026-09-02-public-url-transfer-and-resolve-cache-ui.md`](../design/2026-09-02-public-url-transfer-and-resolve-cache-ui.md)
-**Issue:** [#37](https://github.com/ahnafnafee/songmirror/issues/37)
+**Issue:** [#37](https://github.com/daring667/soundpush/issues/37)
 **Baseline:** `fc0edfe2`
 
 **Goal:** Let a user transfer a playlist from a pasted public link, and manage the per-provider resolve caches from the web UI.

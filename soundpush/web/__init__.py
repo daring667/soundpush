@@ -32,8 +32,12 @@ from .audit import AuditMutations
 from .connection_attempts import ConnectionAttempts
 from .profile_auth import ProfileAuth, router as profile_auth_router
 from .security import RequestSecurity
+from .user_auth import UserAuth, router as user_auth_router
+from .workspaces import WorkspaceManager, WorkspaceProxy
+from ..services.users import UserStore
 from .routers import (
-    accounts, events, folders, imports as imports_router,
+    accounts, admin as admin_router, events, folders, imports as imports_router,
+    library as library_router,
     playlist_backups as playlist_backups_router, playlists,
     resolve_cache as resolve_cache_router, settings as settings_router, sync,
     syncs as syncs_router,
@@ -47,13 +51,101 @@ _DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 def create_app(settings=None, bus=None, sync_service=None, links=None, transfers=None,
                syncs=None, resolve_cache=None, account_profiles=None,
-               playlist_backups=None, imports=None) -> FastAPI:
+               playlist_backups=None, imports=None, multiuser: bool | None = None) -> FastAPI:
     install_oauth_access_log_filter()
-    configured_owner = ProfileAuth.owner_from_environment()
     # Read trusted host configuration before freezing filesystem policy.
     load_dotenv()
+    if multiuser is None:
+        multiuser = os.getenv("SOUNDPUSH_MULTIUSER", "").strip().lower() in {"1", "true", "yes", "on"}
     settings = settings or SettingsStore()
     settings.restrict_to(settings_router.MANAGED_KEYS)
+
+    if multiuser:
+        user_store = UserStore(settings.data_dir)
+        user_auth = UserAuth(user_store)
+        workspaces = WorkspaceManager(settings.data_dir, user_store)
+
+        @asynccontextmanager
+        async def multiuser_lifespan(app: FastAPI):
+            await workspaces.start_all()
+            try:
+                yield
+            finally:
+                await workspaces.shutdown_all()
+
+        app = FastAPI(title="SoundPush", lifespan=multiuser_lifespan)
+        app.add_middleware(AuditMutations, history=WorkspaceProxy("activity_history"))
+        app.add_middleware(
+            RequestSecurity,
+            settings=settings,
+            profile_auth=user_auth,
+            workspace_manager=workspaces,
+        )
+        app.state.multiuser = True
+        app.state.root_settings = settings
+        app.state.user_store = user_store
+        app.state.user_auth = user_auth
+        app.state.profile_auth = user_auth
+        app.state.workspaces = workspaces
+        app.state.connection_attempts = WorkspaceProxy("connection_attempts")
+        app.state.settings = WorkspaceProxy("settings")
+        app.state.folders = WorkspaceProxy("folders")
+        app.state.account_profiles = WorkspaceProxy("account_profiles")
+        app.state.bus = WorkspaceProxy("bus")
+        app.state.sync = WorkspaceProxy("sync")
+        app.state.activity_history = WorkspaceProxy("activity_history")
+        app.state.syncs = WorkspaceProxy("syncs")
+        app.state.links = WorkspaceProxy("links")
+        app.state.transfers = WorkspaceProxy("transfers")
+        app.state.resolve_cache = WorkspaceProxy("resolve_cache")
+        app.state.playlist_backups = WorkspaceProxy("playlist_backups")
+        app.state.imports = WorkspaceProxy("imports")
+
+        app.include_router(user_auth_router)
+        app.include_router(library_router.router)
+        app.include_router(admin_router.router)
+        app.include_router(accounts.router)
+        app.include_router(settings_router.router)
+        app.include_router(folders.router)
+        app.include_router(sync.router)
+        app.include_router(syncs_router.router)
+        app.include_router(events.router)
+        app.include_router(playlists.router)
+        app.include_router(playlist_backups_router.router)
+        app.include_router(transfers_router.router)
+        app.include_router(resolve_cache_router.router)
+        app.include_router(imports_router.router)
+
+        @app.get("/health")
+        def health():
+            return {"ok": True}
+
+        if (_DIST / "assets").is_dir():
+            app.mount("/assets", StaticFiles(directory=str(_DIST / "assets")), name="assets")
+
+        @app.get("/{full_path:path}")
+        def spa(full_path: str):
+            if full_path.startswith(("api/", "events", "oauth/")):
+                return JSONResponse({"detail": "not found"}, status_code=404)
+            dist = _DIST.resolve()
+            index = dist / "index.html"
+            if full_path:
+                candidate = (dist / full_path).resolve()
+                if candidate != index.resolve() and dist in candidate.parents and candidate.is_file():
+                    return FileResponse(str(candidate))
+            if index.is_file() and dist in index.resolve().parents:
+                html = index.read_text(encoding="utf-8").replace(
+                    "</head>", '<meta name="soundpush-auth" content="required">\n</head>', 1,
+                )
+                return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+            return JSONResponse(
+                {"detail": "frontend not built — run: pnpm -C frontend install && pnpm -C frontend build"},
+                status_code=503,
+            )
+
+        return app
+
+    configured_owner = ProfileAuth.owner_from_environment()
     folder_browser = FolderBrowser(settings)
     profile_auth = ProfileAuth(settings.data_dir, configured_owner)
     bus = bus or EventBus()
@@ -119,6 +211,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
     app = FastAPI(title="SoundPush", lifespan=lifespan)
     app.add_middleware(AuditMutations, history=activity_history)
     app.add_middleware(RequestSecurity, settings=settings, profile_auth=profile_auth)
+    app.state.multiuser = False
     app.state.connection_attempts = ConnectionAttempts()
     app.state.profile_auth = profile_auth
     app.state.settings = settings

@@ -41,7 +41,8 @@ def next_boundary_delay(now, interval):
 
 
 class SyncService:
-    def __init__(self, settings, bus, syncs=None, profiles=None, folders=None, *, history=None):
+    def __init__(self, settings, bus, syncs=None, profiles=None, folders=None, *, history=None,
+                 engine_lock=None, engine_scope=None):
         self._settings = settings
         self._bus = bus
         self._syncs = syncs or SyncStore()
@@ -58,6 +59,8 @@ class SyncService:
         self._next_run = {}            # job_id -> epoch seconds of its next scheduled pass
         self._schedulers = {}          # job_id -> asyncio.Task
         self._lock = asyncio.Lock()    # one engine writer at a time (jobs + transfers)
+        self._engine_lock = engine_lock
+        self._engine_scope = engine_scope
         self._control = "run"          # "run" | "pause" | "stop" for the in-flight pass
         self._interrupted = {}         # job_id -> "paused" | "stopped" (last pass was cut short)
 
@@ -105,7 +108,7 @@ class SyncService:
             return
         self._active.add(job_id)
         try:
-            async with self._lock:
+            async with self.engine_slot():
                 self._running_job, self._running_mode = job_id, ("execute" if execute else "preview")
                 self._control = "run"
                 self._interrupted.pop(job_id, None)
@@ -207,8 +210,21 @@ class SyncService:
     @asynccontextmanager
     async def engine_slot(self):
         """Reserve the shared engine before setup, I/O or a running status."""
-        async with self._lock:
-            yield
+        if self._engine_lock is not None:
+            async with self._engine_lock:
+                async with self._lock:
+                    if self._engine_scope is not None:
+                        with self._engine_scope():
+                            yield
+                    else:
+                        yield
+        else:
+            async with self._lock:
+                if self._engine_scope is not None:
+                    with self._engine_scope():
+                        yield
+                else:
+                    yield
 
     async def run_exclusive(self, fn):
         """Run a blocking engine op (a transfer) serialized with syncs — it queues

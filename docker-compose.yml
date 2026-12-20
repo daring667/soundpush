@@ -4,7 +4,7 @@ services:
   web:
     # Pull the official image by default; `docker compose up --build` still
     # builds this checkout locally and tags it with the same image name.
-    image: "${SOUNDPUSH_IMAGE:-ghcr.io/ahnafnafee/songmirror:latest}"
+    image: "${SOUNDPUSH_IMAGE:-ghcr.io/daring667/soundpush:latest}"
     build: .
     container_name: soundpush
     # A .env is OPTIONAL — every service is configured in the browser and saved

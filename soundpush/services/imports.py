@@ -412,14 +412,12 @@ class ImportService:
         source_provider = self._provider_of(source_account)
 
         settings = self._require_settings()
-        settings.apply_to_env()
-        opts = parse_args([])
-        opts.account_profiles = self._profiles
-        # May be None; connection is checked after link parsing so invalid /
-        # mismatched URLs still fail with the right message.
-        target = self._build_target(source_account, opts)
 
         def _fetch_and_parse():
+            settings.apply_to_env()
+            opts = parse_args([])
+            opts.account_profiles = self._profiles
+            target = self._build_target(source_account, opts)
             # parse_playlist_link can block on Deezer share-link HEAD requests,
             # so keep it inside the worker thread with the playlist fetch.
             try:
@@ -472,10 +470,13 @@ class ImportService:
                     raise ImportServiceError("too many tracks. Maximum is 10000 tracks per import")
             except Exception as exc:
                 raise ImportServiceError(f"failed to read playlist tracks: {exc}") from exc
-            return playlist, raw_tracks
+            return target.playlist_name(playlist), target.playlist_description(playlist), raw_tracks
 
         try:
-            playlist, raw_tracks = await asyncio.to_thread(_fetch_and_parse)
+            if self._sync is not None:
+                playlist_name, playlist_description, raw_tracks = await self._sync.run_exclusive(_fetch_and_parse)
+            else:
+                playlist_name, playlist_description, raw_tracks = await asyncio.to_thread(_fetch_and_parse)
         except ImportServiceError:
             raise
         except Exception as exc:
@@ -510,8 +511,8 @@ class ImportService:
 
         result = ParseResult(
             tracks=tracks,
-            name=target.playlist_name(playlist),
-            description=target.playlist_description(playlist),
+            name=playlist_name,
+            description=playlist_description,
         )
         job = self._create_job_record(
             source_kind=ImportSourceKind.url,
@@ -527,6 +528,60 @@ class ImportService:
             source_name=result.name,
             source_description=result.description,
             public=request.public,
+        )
+        return await self.start_matching(job.id)
+
+    async def create_library_import(
+        self,
+        items: list[dict],
+        *,
+        destination_account: str,
+        destination_mode: str = "create",
+        destination_playlist_id: str | None = None,
+        name: str | None = None,
+        description: str = "",
+        public: bool = False,
+    ) -> ImportJob:
+        """Export saved personal-library tracks into a playlist import job and start matching."""
+        if not items:
+            raise ImportServiceError("No tracks selected to export.")
+        if len(items) > MAX_TRACKS_PER_IMPORT:
+            raise ImportServiceError(f"Too many tracks (maximum is {MAX_TRACKS_PER_IMPORT}).")
+        tracks = []
+        for idx, item in enumerate(items):
+            title = str(item.get("title") or "").strip()
+            artist = str(item.get("artist") or "").strip()
+            if not title:
+                continue
+            tracks.append(
+                ParsedTrack(
+                    position=len(tracks),
+                    title=title,
+                    artist=artist or None,
+                    album=item.get("album") or None,
+                    duration_ms=item.get("duration_ms"),
+                    isrc=item.get("isrc") or None,
+                    source_track_id=str(item.get("track_id") or "") or None,
+                    raw_text=" - ".join(part for part in (artist, title) if part),
+                )
+            )
+        if not tracks:
+            raise ImportServiceError("No valid tracks selected to export.")
+        result = ParseResult(
+            tracks=tracks,
+            name=name or "Library Export",
+            description=description or "",
+        )
+        job = self._create_job_record(
+            source_kind=ImportSourceKind.text,
+            destination_account=destination_account,
+            destination_mode=destination_mode,
+            destination_playlist_id=destination_playlist_id,
+            name=name or "Library Export",
+            description=description or "",
+            result=result,
+            source_name="Personal Library",
+            public=public,
         )
         return await self.start_matching(job.id)
 
@@ -756,6 +811,10 @@ class ImportService:
         self, account: str, query: str, *, limit: int = 10, mode: ImportSearchMode | None = None
     ) -> list[dict]:
         """Search a destination account's catalog for manual track assignment."""
+        if self._sync is not None:
+            return await self._sync.run_exclusive(
+                lambda: self._search_track(account, query, limit, mode)
+            )
         return await asyncio.to_thread(self._search_track, account, query, limit, mode)
 
     def _search_track(self, account: str, query: str, limit: int, mode: ImportSearchMode | None) -> list[dict]:

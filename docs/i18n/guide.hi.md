@@ -74,13 +74,13 @@
 **Linux / macOS**
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.sh) && sh -c "$script" sh latest
+script=$(curl -fsSL https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.sh) && sh -c "$script" sh latest
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.ps1))) latest
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.ps1))) latest
 ```
 
 किसी खास संस्करण को इंस्टॉल करने के लिए `latest` की जगह उसका नंबर लिखें, जैसे `0.2.9`। आगे के Docker Compose कमांड चलाने से पहले `cd soundpush` से इंस्टॉलेशन फ़ोल्डर में जाएँ।
@@ -90,7 +90,7 @@ script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main
 या रिपॉजिटरी को क्लोन किए बिना सीधे सार्वजनिक GHCR छवि आज़माएँ:
 
 ```bash
-docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/ahnafnafee/songmirror:latest
+docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/daring667/soundpush:latest
 ```
 
 फिर `http://localhost:8888` खोलें और अपनी सेवाओं को ब्राउज़र में कनेक्ट करें। Compose सेटअप को प्रारंभ करने के लिए `.env` की आवश्यकता नहीं है। वेब ऐप में दर्ज संगीत सेवा की सेटिंग `./data` में सहेजी जाती हैं।
@@ -100,7 +100,7 @@ docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/ahnafnafee/so
 इसे Docker के बिना चलाना पसंद करेंगे?
 
 ```bash
-git clone https://github.com/ahnafnafee/songmirror.git
+git clone https://github.com/daring667/soundpush.git
 cd soundpush
 uv sync
 uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http://127.0.0.1:8080
@@ -116,9 +116,9 @@ uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http:/
 
 | | |
 | --- | --- |
-| [Render](https://render.com/deploy?repo=https://github.com/ahnafnafee/songmirror) | स्थायी डिस्क वाली प्रबंधित होस्टिंग। इंस्टॉलर में मालिक का यूज़रनेम और पासवर्ड सेट करें। Render सर्वर और स्टोरेज का शुल्क लेता है। |
-| [CapRover](https://songmirror.ahnafnafee.dev/deploy/caprover.yml) | One-Click Apps → Template में टेम्पलेट चिपकाएँ, मालिक की लॉगिन जानकारी सेट करें और डिप्लॉय करने के बाद HTTPS चालू करें। |
-| [Portainer](https://songmirror.ahnafnafee.dev/deploy/portainer.yml) | Docker Standalone में स्टैक जोड़ें, फ़ाइल अपलोड करें और एनवायरनमेंट वेरिएबल में मालिक की लॉगिन जानकारी तथा होस्ट का पता डालें। |
+| [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | स्थायी डिस्क वाली प्रबंधित होस्टिंग। इंस्टॉलर में मालिक का यूज़रनेम और पासवर्ड सेट करें। Render सर्वर और स्टोरेज का शुल्क लेता है। |
+| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | One-Click Apps → Template में टेम्पलेट चिपकाएँ, मालिक की लॉगिन जानकारी सेट करें और डिप्लॉय करने के बाद HTTPS चालू करें। |
+| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | Docker Standalone में स्टैक जोड़ें, फ़ाइल अपलोड करें और एनवायरनमेंट वेरिएबल में मालिक की लॉगिन जानकारी तथा होस्ट का पता डालें। |
 
 <a id="app-language"></a>
 
@@ -217,7 +217,7 @@ SoundPush आपकी प्लेलिस्ट को मैन्युअ�
 
 ## 🐳 हमेशा चालू: Docker
 
-Docker कंटेनर अनुशंसित परिनियोजन है: यह वेब यूआई की सेवा करता है, आपके सिंक को उनके शेड्यूल पर चलाता है, और होस्ट के साथ पुनः आरंभ करता है। Compose `ghcr.io/ahnafnafee/songmirror:latest` को खींचता है, इसे `soundpush` के रूप में चलाता है, और `./data` में सभी ऑथ + कैश को बनाए रखता है।
+Docker कंटेनर अनुशंसित परिनियोजन है: यह वेब यूआई की सेवा करता है, आपके सिंक को उनके शेड्यूल पर चलाता है, और होस्ट के साथ पुनः आरंभ करता है। Compose `ghcr.io/daring667/soundpush:latest` को खींचता है, इसे `soundpush` के रूप में चलाता है, और `./data` में सभी ऑथ + कैश को बनाए रखता है।
 
 ```bash
 mkdir -p data downloads
@@ -243,7 +243,7 @@ SoundPush फिर विज्ञापन देगा `https://music.example
 
 | | |
 | --- | --- |
-| छवि | `ghcr.io/ahnafnafee/songmirror:latest` AMD64 और ARM64 को सपोर्ट करता है। प्रत्येक बिल्ड को एक प्रतिबद्ध-विशिष्ट `sha-...` टैग के साथ भी प्रकाशित किया जाता है; `v1.2.3` जैसे Git टैग अतिरिक्त रूप से `1.2.3`, `1.2`, और `1` प्रकाशित करते हैं। अपरिवर्तनीय डाइजेस्ट को पिन करने के लिए [कंटेनर छवि गाइड](../docker-image.md) का उपयोग करें। |
+| छवि | `ghcr.io/daring667/soundpush:latest` AMD64 और ARM64 को सपोर्ट करता है। प्रत्येक बिल्ड को एक प्रतिबद्ध-विशिष्ट `sha-...` टैग के साथ भी प्रकाशित किया जाता है; `v1.2.3` जैसे Git टैग अतिरिक्त रूप से `1.2.3`, `1.2`, और `1` प्रकाशित करते हैं। अपरिवर्तनीय डाइजेस्ट को पिन करने के लिए [कंटेनर छवि गाइड](../docker-image.md) का उपयोग करें। |
 | बंदरगाह | यूआई होस्ट 8888 पर प्रकाशित होता है (`docker-compose.yml` में `8888:8080` मैपिंग; यदि यह टकराता है तो होस्ट पक्ष बदल दें). इस HTTP पोर्ट को निजी रखें। दूर से ऐक्सेस करने के लिए HTTPS रिवर्स प्रॉक्सी का इस्तेमाल करें। |
 | दृढ़ता | `./data` `playlist_backups/` के अंतर्गत क्रेडेंशियल, टोकन, कैश, गीत संग्रह और शेड्यूल किए गए प्लेलिस्ट स्नैपशॉट रखता है। पुनर्निर्माण के दौरान अपने सेटअप और अभिलेखों को बनाए रखने के लिए इसका बैकअप लें। |
 | डाउनलोड | अपने होस्ट संगीत निर्देशिका (जैसे `F:\Torrent\Music`) पर `DOWNLOAD_DIR` (`.env` या अपने शेल में) सेट करें; कंपोज बाइंड-इसे `/music` पर माउंट करें। Docker से, `JELLYFIN_URL` को `http://host.docker.internal:8096` पर सेट करें। |
@@ -655,7 +655,7 @@ frontend/       # React + Vite SPA (built and served by the API in production)
 
 ## 📄लाइसेंस
 
-कॉपीराइट © 2026 [Ahnaf An Nafee](https://github.com/ahnafnafee).<br/>
+कॉपीराइट © 2026 [SoundPush contributors](https://github.com/daring667).<br/>
 यह प्रोजेक्ट [MIT](../../LICENSE) लाइसेंस प्राप्त है।
 
 [GitHub पर स्टार दें][stars-link] · [ऊपर जाएँ](#readme-top)
@@ -664,10 +664,10 @@ frontend/       # React + Vite SPA (built and served by the API in production)
 
 [docker-start-badge]: https://img.shields.io/badge/Docker-CE4512?logo=docker&logoColor=white&style=for-the-badge
 [registry-badge]: https://img.shields.io/badge/GHCR-27221F?logo=github&logoColor=white&style=for-the-badge
-[registry-link]: https://github.com/ahnafnafee/songmirror/pkgs/container/songmirror
-[ci-shield]: https://img.shields.io/github/actions/workflow/status/ahnafnafee/songmirror/ci.yml?branch=main&label=CI&style=flat-square
-[ci-link]: https://github.com/ahnafnafee/songmirror/actions/workflows/ci.yml
+[registry-link]: https://github.com/daring667/soundpush/pkgs/container/soundpush
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/daring667/soundpush/ci.yml?branch=main&label=CI&style=flat-square
+[ci-link]: https://github.com/daring667/soundpush/actions/workflows/ci.yml
 [license-shield]: https://img.shields.io/badge/license-MIT-CE4512?style=flat-square
-[stars-shield]: https://img.shields.io/github/stars/ahnafnafee/songmirror?style=flat-square
-[stars-link]: https://github.com/ahnafnafee/songmirror/stargazers
-[website-link]: https://songmirror.ahnafnafee.dev/
+[stars-shield]: https://img.shields.io/github/stars/daring667/soundpush?style=flat-square
+[stars-link]: https://github.com/daring667/soundpush/stargazers
+[website-link]: https://daring667.github.io/soundpush/

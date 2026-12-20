@@ -1,7 +1,10 @@
 import { createContext, useContext } from 'react'
+import type { UserProfile } from '@/types'
 
 interface OwnerSignIn {
   enabled: boolean
+  multiuser: boolean
+  user: UserProfile | null
   setup: (username: string, password: string, setupCode: string) => Promise<void>
 }
 

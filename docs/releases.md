@@ -4,7 +4,7 @@ Pushes to `main` publish a GitHub release after the Python and frontend CI jobs 
 
 Each later mainline commit advances the computed version once. A `feat` raises the minor version and other changes raise the patch version. For a merge, the generator checks the PR title and the commits it introduces for `feat`. To explicitly request a major release, add `Release-As: major` as a footer on the direct commit or merge commit at the tip of the push to `main`. A breaking-change marker alone follows the normal minor or patch rule. Skipped releases, failed checks, and pushes containing several commits can cause gaps in published versions. Retries keep their original tag.
 
-To receive release notifications, open the repository on GitHub and choose **Watch → Custom → Releases**. You can also follow the [releases feed](https://github.com/ahnafnafee/songmirror/releases.atom).
+To receive release notifications, open the repository on GitHub and choose **Watch → Custom → Releases**. You can also follow the [releases feed](https://github.com/daring667/soundpush/releases.atom).
 
 ## Write release notes
 
@@ -14,13 +14,13 @@ The release title combines the SoundPush name, the version, and that headline. E
 
 ## Verify a release
 
-Download the named `soundpush-v*.tar.gz` attachment and its `.sigstore.json` bundle from the [release page](https://github.com/ahnafnafee/songmirror/releases). The CI workflow signs the archive digest and records the source commit. Use these attachments to verify the release archive.
+Download the named `soundpush-v*.tar.gz` attachment and its `.sigstore.json` bundle from the [release page](https://github.com/daring667/soundpush/releases). The CI workflow signs the archive digest and records the source commit. Use these attachments to verify the release archive.
 
 ```sh
 gh attestation verify soundpush-v0.1.0.tar.gz \
   --bundle soundpush-v0.1.0.tar.gz.sigstore.json \
-  --repo ahnafnafee/songmirror \
-  --signer-workflow ahnafnafee/songmirror/.github/workflows/ci.yml \
+  --repo daring667/soundpush \
+  --signer-workflow daring667/soundpush/.github/workflows/ci.yml \
   --source-ref refs/heads/main
 ```
 

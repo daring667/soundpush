@@ -1,7 +1,7 @@
 captainVersion: 4
 services:
   "$$cap_appname":
-    image: ghcr.io/ahnafnafee/songmirror:latest
+    image: ghcr.io/daring667/soundpush:latest
     environment:
       SOUNDPUSH_AUTH_USERNAME: "$$cap_owner"
       SOUNDPUSH_AUTH_PASSWORD: "$$cap_password"
@@ -16,7 +16,7 @@ caproverOneClickApp:
   displayName: SoundPush
   isOfficial: true
   description: Self-hosted playlist sync and transfers across music services.
-  documentation: https://songmirror.ahnafnafee.dev/#install
+  documentation: https://daring667.github.io/soundpush/#install
   variables:
     - id: "$$cap_owner"
       label: Owner username

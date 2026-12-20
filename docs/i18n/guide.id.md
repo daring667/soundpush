@@ -74,13 +74,13 @@ Untuk instalasi persisten dengan restart otomatis:
 **Linux / macOS**
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.sh) && sh -c "$script" sh latest
+script=$(curl -fsSL https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.sh) && sh -c "$script" sh latest
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.ps1))) latest
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.ps1))) latest
 ```
 
 Untuk memasang rilis tertentu, ganti `latest` dengan nomor versinya, misalnya `0.2.9`. Sebelum menjalankan perintah Docker Compose berikutnya, masuk ke direktori instalasi dengan `cd soundpush`.
@@ -90,7 +90,7 @@ Buka **http://localhost:8888**. Di **Akun**, hubungkan layanan Anda. Pilih **Tra
 Atau coba image GHCR publik secara langsung tanpa mengkloning repositori:
 
 ```bash
-docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/ahnafnafee/songmirror:latest
+docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/daring667/soundpush:latest
 ```
 
 Kemudian buka `http://localhost:8888` dan sambungkan layanan Anda di browser. Penyiapan Compose tidak memerlukan `.env` untuk memulai. Pengaturan layanan musik yang Anda masukkan di aplikasi web disimpan di `./data`.
@@ -100,7 +100,7 @@ Opsi langsung `docker run` dapat dibuang: `docker stop soundpush` menghapus wada
 Lebih suka menjalankannya tanpa Docker?
 
 ```bash
-git clone https://github.com/ahnafnafee/songmirror.git
+git clone https://github.com/daring667/soundpush.git
 cd soundpush
 uv sync
 uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http://127.0.0.1:8080
@@ -116,9 +116,9 @@ Untuk mewajibkan nama pengguna dan kata sandi, buka **Pengaturan → Umum → LO
 
 | | |
 | --- | --- |
-| [Render](https://render.com/deploy?repo=https://github.com/ahnafnafee/songmirror) | Hosting terkelola dengan disk persisten. Tentukan nama pengguna dan kata sandi pemilik di penginstal. Render mengenakan biaya untuk server dan penyimpanan. |
-| [CapRover](https://songmirror.ahnafnafee.dev/deploy/caprover.yml) | Di One-Click Apps → Template, tempel templat, atur kredensial pemilik, dan aktifkan HTTPS setelah penerapan. |
-| [Portainer](https://songmirror.ahnafnafee.dev/deploy/portainer.yml) | Pada Docker Standalone, tambahkan stack, unggah berkas, lalu atur kredensial pemilik dan alamat host di variabel lingkungannya. |
+| [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | Hosting terkelola dengan disk persisten. Tentukan nama pengguna dan kata sandi pemilik di penginstal. Render mengenakan biaya untuk server dan penyimpanan. |
+| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | Di One-Click Apps → Template, tempel templat, atur kredensial pemilik, dan aktifkan HTTPS setelah penerapan. |
+| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | Pada Docker Standalone, tambahkan stack, unggah berkas, lalu atur kredensial pemilik dan alamat host di variabel lingkungannya. |
 
 <a id="app-language"></a>
 
@@ -217,7 +217,7 @@ SoundPush menjaga daftar putar Anda tetap sama di mana saja tanpa menambahkan ul
 
 ## 🐳 Selalu berjalan: Docker
 
-Kontainer Docker adalah penerapan yang direkomendasikan: kontainer ini melayani UI web, menjalankan sinkronisasi Anda sesuai jadwalnya, dan memulai ulang dengan host. Compose menarik `ghcr.io/ahnafnafee/songmirror:latest`, menjalankannya sebagai `soundpush`, dan menyimpan semua cache autentikasi + di `./data`.
+Kontainer Docker adalah penerapan yang direkomendasikan: kontainer ini melayani UI web, menjalankan sinkronisasi Anda sesuai jadwalnya, dan memulai ulang dengan host. Compose menarik `ghcr.io/daring667/soundpush:latest`, menjalankannya sebagai `soundpush`, dan menyimpan semua cache autentikasi + di `./data`.
 
 ```bash
 mkdir -p data downloads
@@ -243,7 +243,7 @@ SoundPush kemudian akan mengiklankan `https://music.example.com/oauth/spotify/ca
 
 | | |
 | --- | --- |
-| Gambar | `ghcr.io/ahnafnafee/songmirror:latest` mendukung AMD64 dan ARM64. Setiap build juga diterbitkan dengan tag `sha-...` khusus komit; Tag Git seperti `v1.2.3` juga menerbitkan `1.2.3`, `1.2`, dan `1`. Gunakan [panduan gambar kontainer](../docker-image.md) untuk menyematkan intisari yang tidak dapat diubah. |
+| Gambar | `ghcr.io/daring667/soundpush:latest` mendukung AMD64 dan ARM64. Setiap build juga diterbitkan dengan tag `sha-...` khusus komit; Tag Git seperti `v1.2.3` juga menerbitkan `1.2.3`, `1.2`, dan `1`. Gunakan [panduan gambar kontainer](../docker-image.md) untuk menyematkan intisari yang tidak dapat diubah. |
 | Pelabuhan | UI diterbitkan pada host 8888 (pemetaan `8888:8080` di `docker-compose.yml`; ubah sisi host jika bentrok). Jaga port HTTP ini tetap privat. Gunakan proksi balik HTTPS untuk akses jarak jauh. |
 | Kegigihan | `./data` menyimpan kredensial, token, cache, arsip lagu, dan cuplikan daftar putar terjadwal di bawah `playlist_backups/`. Cadangkan untuk menyimpan pengaturan dan arsip Anda selama pembangunan kembali. |
 | Unduhan | Setel `DOWNLOAD_DIR` (dalam `.env` atau shell Anda) ke direktori musik host Anda (misalnya `F:\Torrent\Music`); composer bind-pasang ke `/music`. Dari Docker, setel `JELLYFIN_URL` ke `http://host.docker.internal:8096`. |
@@ -655,7 +655,7 @@ Menambahkan layanan lain: subkelas `MirrorTarget`, implementasikan metode ~8, ta
 
 ## 📄 Lisensi
 
-Hak Cipta © 2026 [Ahnaf An Nafee](https://github.com/ahnafnafee).<br/>
+Hak Cipta © 2026 [SoundPush contributors](https://github.com/daring667).<br/>
 Proyek ini [MIT](../../LICENSE) berlisensi.
 
 [Beri bintang di GitHub][stars-link] · [Kembali ke atas](#readme-top)
@@ -664,10 +664,10 @@ Proyek ini [MIT](../../LICENSE) berlisensi.
 
 [docker-start-badge]: https://img.shields.io/badge/Docker-CE4512?logo=docker&logoColor=white&style=for-the-badge
 [registry-badge]: https://img.shields.io/badge/GHCR-27221F?logo=github&logoColor=white&style=for-the-badge
-[registry-link]: https://github.com/ahnafnafee/songmirror/pkgs/container/songmirror
-[ci-shield]: https://img.shields.io/github/actions/workflow/status/ahnafnafee/songmirror/ci.yml?branch=main&label=CI&style=flat-square
-[ci-link]: https://github.com/ahnafnafee/songmirror/actions/workflows/ci.yml
+[registry-link]: https://github.com/daring667/soundpush/pkgs/container/soundpush
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/daring667/soundpush/ci.yml?branch=main&label=CI&style=flat-square
+[ci-link]: https://github.com/daring667/soundpush/actions/workflows/ci.yml
 [license-shield]: https://img.shields.io/badge/license-MIT-CE4512?style=flat-square
-[stars-shield]: https://img.shields.io/github/stars/ahnafnafee/songmirror?style=flat-square
-[stars-link]: https://github.com/ahnafnafee/songmirror/stargazers
-[website-link]: https://songmirror.ahnafnafee.dev/
+[stars-shield]: https://img.shields.io/github/stars/daring667/soundpush?style=flat-square
+[stars-link]: https://github.com/daring667/soundpush/stargazers
+[website-link]: https://daring667.github.io/soundpush/

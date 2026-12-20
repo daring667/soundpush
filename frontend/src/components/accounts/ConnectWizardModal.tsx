@@ -216,6 +216,14 @@ function connectGuides(): Record<string, ConnectGuideContent> { return {
     note: t("Next you’ll enter a short code at google.com/device to authorize."),
     link: { href: 'https://console.cloud.google.com/apis/credentials', label: t("Open Google Cloud credentials") },
   },
+  yandex: {
+    intro: t("Sign in with Yandex using a short device code, or paste your own Yandex Music OAuth token."),
+    steps: [
+      <>{t("Click Connect to start the Yandex device flow and enter the short code on the Yandex confirmation page.")}</>,
+      <>{t("If device authorization is unavailable for your account, paste your own Yandex Music OAuth access token into the fallback field below.")}</>,
+    ],
+    link: { href: 'https://music.yandex.ru/', label: t("Open Yandex Music") },
+  },
   soundcloud: {
     intro: t("Sync your SoundCloud playlists with other services."),
     steps: [<>{t("Register the callback URL in your SoundCloud app and configure its credentials on the SoundPush server. Then continue to sign in with SoundCloud.")}</>],

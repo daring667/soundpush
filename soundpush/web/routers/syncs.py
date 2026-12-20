@@ -10,6 +10,7 @@ from dataclasses import asdict
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from ...providers import SUPPORTED_PROVIDER_SET
 from ...services.syncs import sync_job_from_dict, validate_sync_job
 
 router = APIRouter()
@@ -20,7 +21,31 @@ _FIELDS = {"name", "enabled", "mode", "source", "authorities", "providers", "pla
            "sources", "destination", "removal_strategy", "id"}
 
 
-def _job_from(values, profiles=None):
+def _check_supported_providers(job, profiles):
+    def check_identity(identity):
+        if not identity:
+            return
+        prov = profiles.provider_of(identity) if profiles is not None else identity
+        if prov not in SUPPORTED_PROVIDER_SET:
+            raise HTTPException(status_code=422, detail=f"Unsupported service provider: {identity}")
+
+    if job.source:
+        check_identity(job.source)
+    for part in str(job.providers or "").split(","):
+        if part.strip():
+            check_identity(part.strip())
+    for part in str(job.authorities or "").split(","):
+        if part.strip():
+            check_identity(part.strip())
+    for k in (job.liked_routes or {}):
+        check_identity(k)
+    for src in (job.sources or []):
+        check_identity(src.provider)
+    if job.destination is not None:
+        check_identity(job.destination.provider)
+
+
+def _job_from(values, profiles=None, *, multiuser=False):
     """SyncJob from a request dict — unknown keys dropped, types coerced."""
     data = {k: v for k, v in values.items() if k in _FIELDS}
     for k in ("max_adds", "max_removals"):
@@ -30,9 +55,12 @@ def _job_from(values, profiles=None):
         if k in data:
             data[k] = bool(data[k])
     try:
-        return validate_sync_job(sync_job_from_dict(data, profiles), profiles)
+        job = validate_sync_job(sync_job_from_dict(data, profiles), profiles)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if multiuser:
+        _check_supported_providers(job, profiles)
+    return job
 
 
 @router.get("/api/syncs")
@@ -43,7 +71,11 @@ def list_syncs(request: Request):
 @router.post("/api/syncs")
 async def create_sync(request: Request, values: dict = Body(...)):
     job = request.app.state.syncs.upsert(
-        _job_from(values, request.app.state.syncs.profiles)
+        _job_from(
+            values,
+            request.app.state.syncs.profiles,
+            multiuser=getattr(request.app.state, "multiuser", False),
+        )
     )
     await request.app.state.sync.reconcile()
     return asdict(job)
@@ -57,6 +89,7 @@ async def update_sync(job_id: str, request: Request, values: dict = Body(...)):
     job = request.app.state.syncs.upsert(_job_from(
         {**asdict(existing), **values, "id": job_id},
         request.app.state.syncs.profiles,
+        multiuser=getattr(request.app.state, "multiuser", False),
     ))
     await request.app.state.sync.reconcile()
     return asdict(job)

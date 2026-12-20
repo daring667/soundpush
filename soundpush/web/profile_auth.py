@@ -35,6 +35,7 @@ PUBLIC_AUTH_ROUTES = {
     ("GET", "/api/auth/session"),
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/logout"),
+    ("POST", "/api/auth/register"),
     ("POST", "/api/auth/setup"),
 }
 

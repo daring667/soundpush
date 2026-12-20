@@ -1,4 +1,4 @@
-FROM ghcr.io/ahnafnafee/songmirror:latest
+FROM ghcr.io/daring667/soundpush:latest
 
 USER root
 COPY --chmod=0755 deploy/render/start.sh /usr/local/bin/soundpush-render

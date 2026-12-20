@@ -1,7 +1,7 @@
-# AGENTS.md — SoundPush (форк SongMirror)
+# AGENTS.md — SoundPush
 
-Репозиторий: `soundpush/` (Python-пакет и корень репозитория; upstream = `ahnafnafee/songmirror`).
-Это форк MIT-проекта **SongMirror** (`https://github.com/ahnafnafee/songmirror`), ребрендированный в **SoundPush**, с адаптером **Яндекс Музыки** и **русской локалью** по плану
+Репозиторий: `soundpush/` (Python-пакет и корень репозитория; origin = `daring667/soundpush`).
+Это самостоятельный проект **SoundPush** (MIT) с адаптером **Яндекс Музыки** и **русской локалью** по плану
 `../docs/PLAN_SOUNDPUSH_YANDEX.md` (этапы Y1–Y7). Продуктовый контекст — в `../SOUNDPUSH_BUILD_PROMPT.md`
 и `../docs/PLAN_REVIEW.md` (не тащить оттуда Celery/SSE/PostgreSQL — см. план §6, §9).
 

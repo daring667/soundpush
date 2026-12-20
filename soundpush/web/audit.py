@@ -26,6 +26,13 @@ _ACTIONS = {
     ("DELETE", "/api/playlist-backups/{account_id}"): ("backup", "removed"),
     ("POST", "/api/playlist-backups/{account_id}/run"): ("backup", "queued"),
     ("DELETE", "/api/playlist-backups/{account_id}/snapshots/{filename}"): ("backup", "removed"),
+    ("POST", "/api/library"): ("library", "added"),
+    ("POST", "/api/library/import-playlist"): ("library", "imported"),
+    ("PATCH", "/api/library/{item_id}"): ("library", "updated"),
+    ("DELETE", "/api/library/{item_id}"): ("library", "removed"),
+    ("POST", "/api/library/export"): ("library", "exported"),
+    ("PATCH", "/api/admin/users/{user_id}"): ("admin", "updated"),
+    ("DELETE", "/api/admin/users/{user_id}"): ("admin", "removed"),
 }
 
 

@@ -1762,7 +1762,7 @@ async function main() {
       if (!faviconOk) results.push({ label: 'favicon mark geometry', overflow: true })
 
       const projectLinks = [
-        ['SoundPush on GitHub', 'https://github.com/ahnafnafee/songmirror'],
+        ['SoundPush on GitHub', 'https://github.com/daring667/soundpush'],
       ]
 
       async function checkProjectLinks(scope, state, { centered = false } = {}) {

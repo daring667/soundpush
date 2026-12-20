@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from ...providers import SUPPORTED_PROVIDER_SET
 from ...services.playlists import (
     MAX_PLAYLIST_DESCRIPTION, MAX_PLAYLIST_NAME, PlaylistLink, PlaylistService,
     PlaylistServiceError,
@@ -15,12 +16,27 @@ from ...services.playlists import (
 router = APIRouter()
 
 
+def _require_supported(request: Request, identity: str) -> None:
+    if getattr(request.app.state, "multiuser", False):
+        provider = request.app.state.account_profiles.provider_of(identity)
+        if provider not in SUPPORTED_PROVIDER_SET:
+            raise HTTPException(status_code=422, detail="Unsupported service provider.")
+
+
+async def _run_read(request: Request, fn):
+    if getattr(request.app.state, "multiuser", False):
+        return await request.app.state.sync.run_exclusive(fn)
+    return fn()
+
+
 @router.get("/api/playlists")
-def playlists(request: Request, provider: str):
+async def playlists(request: Request, provider: str):
+    _require_supported(request, provider)
     try:
-        return PlaylistService(
+        service = PlaylistService(
             request.app.state.settings, request.app.state.account_profiles
-        ).browse(provider)
+        )
+        return await _run_read(request, lambda: service.browse(provider))
     except PlaylistServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
@@ -38,46 +54,50 @@ def _export_response(result):
 
 
 @router.get("/api/playlists/{provider}/export")
-def export_provider_playlists(
+async def export_provider_playlists(
     request: Request,
     provider: str,
     format: Literal["json", "xml"] = "json",
 ):
     """Download every current playlist on one provider as a single backup."""
+    _require_supported(request, provider)
     try:
-        result = PlaylistService(
+        service = PlaylistService(
             request.app.state.settings, request.app.state.account_profiles
-        ).export(provider, format)
+        )
+        result = await _run_read(request, lambda: service.export(provider, format))
         return _export_response(result)
     except PlaylistServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @router.get("/api/playlists/{provider}/liked-tracks/summary")
-def liked_tracks_summary(request: Request, provider: str):
+async def liked_tracks_summary(request: Request, provider: str):
+    _require_supported(request, provider)
     try:
-        return PlaylistService(
+        service = PlaylistService(
             request.app.state.settings, request.app.state.account_profiles
-        ).liked_tracks_summary(provider)
+        )
+        return await _run_read(request, lambda: service.liked_tracks_summary(provider))
     except PlaylistServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @router.get("/api/playlists/{provider}/{playlist_id}/export")
-def export_playlist(
+async def export_playlist(
     request: Request,
     provider: str,
     playlist_id: str,
     format: Literal["json", "xml", "soundiiz"] = "json",
 ):
     """Download one fresh playlist snapshot, optionally as Soundiiz JSON."""
+    _require_supported(request, provider)
     try:
-        result = PlaylistService(
+        service = PlaylistService(
             request.app.state.settings, request.app.state.account_profiles
-        ).export(
-            provider,
-            format,
-            playlist_id=playlist_id,
+        )
+        result = await _run_read(
+            request, lambda: service.export(provider, format, playlist_id=playlist_id)
         )
         return _export_response(result)
     except PlaylistServiceError as exc:
@@ -85,7 +105,7 @@ def export_playlist(
 
 
 @router.get("/api/playlists/{provider}/{playlist_id}")
-def playlist_detail(
+async def playlist_detail(
     request: Request,
     provider: str,
     playlist_id: str,
@@ -95,6 +115,7 @@ def playlist_detail(
     cursor: str | None = None,
     offset: int = 0,
 ):
+    _require_supported(request, provider)
     if page_size is not None and page_size != 20:
         raise HTTPException(status_code=422, detail="page_size must be 20")
     if offset < 0:
@@ -110,24 +131,29 @@ def playlist_detail(
     if cursor is not None and len(cursor) > 2048:
         raise HTTPException(status_code=422, detail="cursor is too long")
     try:
+        service = PlaylistService(
+            request.app.state.settings, request.app.state.account_profiles
+        )
         if page_size is not None:
-            return PlaylistService(
-                request.app.state.settings, request.app.state.account_profiles
-            ).detail_page(
+            return await _run_read(
+                request,
+                lambda: service.detail_page(
+                    provider,
+                    playlist_id,
+                    cursor=cursor or None,
+                    offset=offset,
+                    refresh=refresh,
+                    expected_count=expected_count,
+                ),
+            )
+        return await _run_read(
+            request,
+            lambda: service.detail(
                 provider,
                 playlist_id,
-                cursor=cursor or None,
-                offset=offset,
                 refresh=refresh,
                 expected_count=expected_count,
-            )
-        return PlaylistService(
-            request.app.state.settings, request.app.state.account_profiles
-        ).detail(
-            provider,
-            playlist_id,
-            refresh=refresh,
-            expected_count=expected_count,
+            ),
         )
     except PlaylistServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -171,6 +197,7 @@ async def update_playlist_details(
     playlist_id: str,
     body: dict = Body(...),
 ):
+    _require_supported(request, provider)
     changes = _detail_changes(body)
     service = PlaylistService(
         request.app.state.settings, request.app.state.account_profiles
@@ -319,6 +346,11 @@ def upsert_link(request: Request, body: PlaylistLinkInput):
     body.name = body.name.strip()
     if not body.name or any(not member or playlist_id == "" for member, playlist_id in body.members.items()):
         raise HTTPException(status_code=422, detail="Pairing names, accounts, and selected playlist IDs cannot be blank.")
+    if getattr(request.app.state, "multiuser", False):
+        if body.source:
+            _require_supported(request, body.source)
+        for member in body.members:
+            _require_supported(request, member)
     link = PlaylistLink(**body.model_dump())
     return asdict(request.app.state.links.upsert(link))
 

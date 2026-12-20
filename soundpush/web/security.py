@@ -15,7 +15,7 @@ from .profile_auth import MAX_CREDENTIAL_BODY, PUBLIC_AUTH_ROUTES
 
 MAX_REQUEST_BYTES = 10 * 1024 * 1024 + 64 * 1024
 _PRIVATE_NAMESPACES = {"api", "events", "oauth", "docs", "redoc", "openapi.json"}
-_CREDENTIAL_PATHS = {"/api/auth/login", "/api/auth/setup"}
+_CREDENTIAL_PATHS = {"/api/auth/login", "/api/auth/setup", "/api/auth/register"}
 _DOC_UI_PATHS = {"/docs", "/redoc", "/docs/oauth2-redirect"}
 
 RESPONSE_HEADERS = {
@@ -31,9 +31,10 @@ RESPONSE_HEADERS = {
 
 
 class RequestSecurity:
-    def __init__(self, app, settings, profile_auth):
+    def __init__(self, app, settings, profile_auth, workspace_manager=None):
         self.app, self.settings = app, settings
         self.profile_auth = profile_auth
+        self.workspace_manager = workspace_manager
 
     def _public_url(self):
         return self.settings.get("SOUNDPUSH_PUBLIC_URL") or os.getenv("SOUNDPUSH_PUBLIC_URL", "")
@@ -111,10 +112,17 @@ class RequestSecurity:
         method = scope["method"]
         mutation = method not in {"GET", "HEAD", "OPTIONS"}
 
+        current_user = None
+
         def owner_admission_error():
-            nonlocal protected
+            nonlocal protected, current_user
             protected = private_path and self.profile_auth.enabled
-            if protected and (method, path) not in PUBLIC_AUTH_ROUTES and not self.profile_auth.signed_in(Request(scope)):
+            if self.workspace_manager is not None:
+                current_user = self.profile_auth.authenticate(Request(scope))
+                signed_in = current_user is not None
+            else:
+                signed_in = self.profile_auth.signed_in(Request(scope)) if protected else False
+            if protected and (method, path) not in PUBLIC_AUTH_ROUTES and not signed_in:
                 return JSONResponse(
                     {"detail": "Sign in to SoundPush to continue."}, status_code=401,
                     headers={"X-SoundPush-Auth-Required": "1"},
@@ -126,6 +134,14 @@ class RequestSecurity:
             if mutation and (protected or path == "/api/auth/setup") and headers.get(b"x-soundpush-request") != ["1"]:
                 return JSONResponse({"detail": "Missing SoundPush request header."}, status_code=403)
             return None
+
+        async def call_app(app_receive):
+            if self.workspace_manager is not None and current_user is not None:
+                scope.setdefault("state", {})["user"] = current_user
+                ws = await self.workspace_manager.get_workspace(current_user["id"], start=True)
+                with self.workspace_manager.use_workspace(ws):
+                    return await self.app(scope, app_receive, send)
+            return await self.app(scope, app_receive, send)
 
         denied = owner_admission_error()
         if denied is not None:
@@ -174,5 +190,5 @@ class RequestSecurity:
                     return {"type": "http.request", "body": bytes(body), "more_body": False}
                 return await receive()
 
-            return await self.app(scope, bounded_receive, send)
-        return await self.app(scope, receive, send)
+            return await call_app(bounded_receive)
+        return await call_app(receive)

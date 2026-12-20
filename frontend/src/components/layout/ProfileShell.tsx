@@ -7,6 +7,7 @@ import soundpushMark from '@/assets/brand/soundpush-mark.png'
 import { OwnerSignInContext } from '@/hooks/useOwnerSignIn'
 import { t, useTranslation } from '@/i18n'
 import { disableBrowserDataCache } from '@/lib/browserDataCache'
+import { cn } from '@/lib/cn'
 import { Button } from '../ui/Button'
 import { Spinner } from '../ui/Spinner'
 import { TextField } from '../ui/TextField'
@@ -85,10 +86,12 @@ export function ProfileShell({ children }: { children: ReactNode }) {
   }
 
   const enabled = session?.enabled ?? false
-  if (enabled && !session?.authenticated) return <SignIn />
+  const multiuser = Boolean(session?.multiuser)
+  const user = session?.user ?? null
+  if (enabled && !session?.authenticated) return <SignIn multiuser={multiuser} />
   return (
-    <OwnerSignInContext.Provider value={{ enabled, setup }}>
-      <AppShell profile={enabled ? { signOut, signingOut } : undefined}>
+    <OwnerSignInContext.Provider value={{ enabled, multiuser, user, setup }}>
+      <AppShell profile={enabled ? { signOut, signingOut, user, multiuser } : undefined}>
         {signOutError && <p role="alert" className="mb-4 text-sm text-danger">{t("Could not sign out. Try again.")}</p>}
         {children}
       </AppShell>
@@ -96,43 +99,150 @@ export function ProfileShell({ children }: { children: ReactNode }) {
   )
 }
 
-function SignIn() {
+function SignIn({ multiuser }: { multiuser: boolean }) {
   useTranslation()
+  const [mode, setMode] = useState<'login' | 'register'>('login')
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<number | null>(null)
+  const [errorStatus, setErrorStatus] = useState<number | null>(null)
+  const [errorMessageText, setErrorMessageText] = useState<string | null>(null)
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submitLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
-    setError(null)
+    setErrorStatus(null)
+    setErrorMessageText(null)
     setSubmitting(true)
     try {
       await api.signIn(String(fields.get('username')), String(fields.get('password')))
       if (!(await loadSession()).authenticated) throw new Error('Session cookie unavailable')
       window.location.reload()
     } catch (err) {
-      setError(err instanceof ApiError ? err.status : 0)
+      setErrorStatus(err instanceof ApiError ? err.status : 0)
+      setErrorMessageText(err instanceof ApiError ? err.message : null)
+      setSubmitting(false)
+    }
+  }
+
+  async function submitRegister(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    const username = String(fields.get('username') ?? '').trim()
+    const displayName = String(fields.get('display_name') ?? '').trim()
+    const password = String(fields.get('password') ?? '')
+    const confirm = String(fields.get('confirm_password') ?? '')
+    setErrorStatus(null)
+    setErrorMessageText(null)
+
+    if (password !== confirm) {
+      setErrorStatus(422)
+      setErrorMessageText(t("Passwords do not match."))
+      return
+    }
+    setSubmitting(true)
+    try {
+      await api.register(username, password, displayName || undefined)
+      if (!(await loadSession()).authenticated) throw new Error('Session cookie unavailable')
+      window.location.reload()
+    } catch (err) {
+      setErrorStatus(err instanceof ApiError ? err.status : 0)
+      setErrorMessageText(err instanceof ApiError ? err.message : null)
       setSubmitting(false)
     }
   }
 
   return (
     <ProfileFrame>
-      <h1 className="text-xl font-bold tracking-tight text-text">{t("Sign in")}</h1>
-      <form method="post" onSubmit={submit} className="flex flex-col gap-4">
-        <TextField label={t("Username")} name="username" autoComplete="username" required />
-        <TextField label={t("Password")} name="password" type="password" autoComplete="current-password" required />
-        {error !== null && (
-          <p role="alert" className="text-sm text-danger">
-            {error === 401 ? t("Incorrect username or password.")
-              : error === 429 ? t("Too many sign-in attempts. Try again in a minute.")
-              : t("Could not sign in. Try again.")}
-          </p>
-        )}
-        <Button type="submit" size="lg" loading={submitting} className="mt-1 w-full">
-          {t("Sign in")}
-        </Button>
-      </form>
+      {multiuser ? (
+        <div role="tablist" className="grid grid-cols-2 gap-1 rounded-control border border-border bg-inset p-1">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'login'}
+            onClick={() => { setMode('login'); setErrorStatus(null); setErrorMessageText(null) }}
+            className={cn(
+              'min-h-9 rounded-[7px] text-sm font-semibold transition-colors duration-fast',
+              mode === 'login' ? 'bg-surface text-text shadow-xs' : 'text-text-3 hover:text-text',
+            )}
+          >
+            {t("Sign in")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'register'}
+            onClick={() => { setMode('register'); setErrorStatus(null); setErrorMessageText(null) }}
+            className={cn(
+              'min-h-9 rounded-[7px] text-sm font-semibold transition-colors duration-fast',
+              mode === 'register' ? 'bg-surface text-text shadow-xs' : 'text-text-3 hover:text-text',
+            )}
+          >
+            {t("Create account")}
+          </button>
+        </div>
+      ) : (
+        <h1 className="text-xl font-bold tracking-tight text-text">{t("Sign in")}</h1>
+      )}
+
+      {mode === 'login' || !multiuser ? (
+        <form method="post" onSubmit={submitLogin} className="flex flex-col gap-4">
+          <TextField label={t("Username")} name="username" autoComplete="username" required />
+          <TextField label={t("Password")} name="password" type="password" autoComplete="current-password" required />
+          {errorStatus !== null && (
+            <p role="alert" className="text-sm text-danger">
+              {errorStatus === 401 ? t("Incorrect username or password.")
+                : errorStatus === 403 ? t("This account has been disabled by an administrator.")
+                : errorStatus === 429 ? t("Too many sign-in attempts. Try again in a minute.")
+                : (errorMessageText || t("Could not sign in. Try again."))}
+            </p>
+          )}
+          <Button type="submit" size="lg" loading={submitting} className="mt-1 w-full">
+            {t("Sign in")}
+          </Button>
+        </form>
+      ) : (
+        <form method="post" onSubmit={submitRegister} className="flex flex-col gap-4">
+          <TextField
+            label={t("Username")}
+            name="username"
+            autoComplete="username"
+            help={t("2 to 64 characters (letters, digits, . _ @ + -)")}
+            required
+          />
+          <TextField
+            label={t("Display name")}
+            name="display_name"
+            autoComplete="name"
+            help={t("Optional")}
+          />
+          <TextField
+            label={t("Password")}
+            name="password"
+            type="password"
+            autoComplete="new-password"
+            help={t("At least 8 characters")}
+            minLength={8}
+            required
+          />
+          <TextField
+            label={t("Confirm password")}
+            name="confirm_password"
+            type="password"
+            autoComplete="new-password"
+            minLength={8}
+            required
+          />
+          {errorStatus !== null && (
+            <p role="alert" className="text-sm text-danger">
+              {errorStatus === 409 ? t("That username is already taken.")
+                : errorStatus === 429 ? t("Too many attempts. Please wait a moment and try again.")
+                : (errorMessageText || t("Could not create account. Try again."))}
+            </p>
+          )}
+          <Button type="submit" size="lg" loading={submitting} className="mt-1 w-full">
+            {t("Create account")}
+          </Button>
+        </form>
+      )}
     </ProfileFrame>
   )
 }

@@ -1,8 +1,8 @@
 # Public-URL playlist transfer and resolve-cache management
 
 Date: 2026-09-02
-Issue: [#37 — direct playlist transfer via public URL & resolve cache management UI](https://github.com/ahnafnafee/songmirror/issues/37)
-Repository baseline: [`fc0edfe2`](https://github.com/ahnafnafee/songmirror/tree/fc0edfe23f70bd58b0376f768d2b3265bf8a1e87)
+Issue: [#37 — direct playlist transfer via public URL & resolve cache management UI](https://github.com/daring667/soundpush/issues/37)
+Repository baseline: [`fc0edfe2`](https://github.com/daring667/soundpush/tree/fc0edfe23f70bd58b0376f768d2b3265bf8a1e87)
 
 ## Summary
 

@@ -87,7 +87,7 @@ export const SceneOutro: React.FC<{ dur: number }> = ({ dur }) => {
           }}
         >
           <span style={{ color: COLORS.textMuted }}>github.com/</span>
-          <span style={{ color: COLORS.orange }}>ahnafnafee/songmirror</span>
+          <span style={{ color: COLORS.orange }}>daring667/soundpush</span>
         </div>
 
         <div

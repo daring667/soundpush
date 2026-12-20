@@ -34,8 +34,13 @@ def download_directory(settings):
 class FolderBrowser:
     """Browse directories available to the server, without reading file contents."""
 
-    def __init__(self, settings):
+    def __init__(self, settings, *, roots=None):
         self.settings = settings
+        if roots is not None:
+            self.roots = tuple(dict.fromkeys([Path(settings.data_dir).resolve(), *[
+                self._absolute(str(root)) for root in roots
+            ]]))
+            return
         configured = os.getenv("SOUNDPUSH_FOLDER_ROOTS", "")
         if configured:
             try:

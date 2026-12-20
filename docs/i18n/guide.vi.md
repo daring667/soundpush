@@ -74,13 +74,13 @@ Cách nhanh nhất để chạy nó là Docker — Compose kéo hình ảnh đã
 **Linux / macOS**
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.sh) && sh -c "$script" sh latest
+script=$(curl -fsSL https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.sh) && sh -c "$script" sh latest
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.ps1))) latest
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.ps1))) latest
 ```
 
 Để cài một phiên bản cụ thể, thay `latest` bằng số phiên bản, chẳng hạn `0.2.9`. Trước khi chạy các lệnh Docker Compose tiếp theo, hãy vào thư mục cài đặt bằng `cd soundpush`.
@@ -90,7 +90,7 @@ Mở **http://localhost:8888**. Trong **Tài khoản**, kết nối các dịch 
 Hoặc thử trực tiếp hình ảnh GHCR công khai mà không cần sao chép kho lưu trữ:
 
 ```bash
-docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/ahnafnafee/songmirror:latest
+docker run --rm -d --name soundpush -p 127.0.0.1:8888:8080 ghcr.io/daring667/soundpush:latest
 ```
 
 Sau đó mở `http://localhost:8888` và kết nối các dịch vụ của bạn trong trình duyệt. Quá trình thiết lập Compose không cần `.env` để bắt đầu. Các thiết lập dịch vụ nhạc bạn nhập trong ứng dụng web được lưu trong `./data`.
@@ -100,7 +100,7 @@ Tùy chọn `docker run` trực tiếp chỉ dùng một lần: `docker stop sou
 Thích chạy nó mà không có Docker?
 
 ```bash
-git clone https://github.com/ahnafnafee/songmirror.git
+git clone https://github.com/daring667/soundpush.git
 cd soundpush
 uv sync
 uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http://127.0.0.1:8080
@@ -116,9 +116,9 @@ uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http:/
 
 | | |
 | --- | --- |
-| [Render](https://render.com/deploy?repo=https://github.com/ahnafnafee/songmirror) | Dịch vụ lưu trữ được quản lý với ổ đĩa bền vững. Đặt tên người dùng và mật khẩu chủ sở hữu trong trình cài đặt. Render tính phí máy chủ và lưu trữ. |
-| [CapRover](https://songmirror.ahnafnafee.dev/deploy/caprover.yml) | Trong One-Click Apps → Template, dán mẫu, đặt thông tin đăng nhập chủ sở hữu và bật HTTPS sau khi triển khai. |
-| [Portainer](https://songmirror.ahnafnafee.dev/deploy/portainer.yml) | Trên Docker Standalone, thêm một stack, tải tệp lên và đặt thông tin đăng nhập chủ sở hữu cùng địa chỉ máy chủ trong biến môi trường. |
+| [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | Dịch vụ lưu trữ được quản lý với ổ đĩa bền vững. Đặt tên người dùng và mật khẩu chủ sở hữu trong trình cài đặt. Render tính phí máy chủ và lưu trữ. |
+| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | Trong One-Click Apps → Template, dán mẫu, đặt thông tin đăng nhập chủ sở hữu và bật HTTPS sau khi triển khai. |
+| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | Trên Docker Standalone, thêm một stack, tải tệp lên và đặt thông tin đăng nhập chủ sở hữu cùng địa chỉ máy chủ trong biến môi trường. |
 
 <a id="app-language"></a>
 
@@ -217,7 +217,7 @@ SoundPush giữ cho danh sách phát của bạn giống hệt nhau ở mọi n�
 
 ## 🐳 Luôn chạy: Docker
 
-Vùng chứa Docker là cách triển khai được đề xuất: nó phục vụ giao diện người dùng web, chạy đồng bộ hóa của bạn theo lịch trình của chúng và khởi động lại với máy chủ. Compose kéo `ghcr.io/ahnafnafee/songmirror:latest`, chạy dưới dạng `soundpush` và duy trì tất cả xác thực + bộ đệm trong `./data`.
+Vùng chứa Docker là cách triển khai được đề xuất: nó phục vụ giao diện người dùng web, chạy đồng bộ hóa của bạn theo lịch trình của chúng và khởi động lại với máy chủ. Compose kéo `ghcr.io/daring667/soundpush:latest`, chạy dưới dạng `soundpush` và duy trì tất cả xác thực + bộ đệm trong `./data`.
 
 ```bash
 mkdir -p data downloads
@@ -243,7 +243,7 @@ SoundPush sau đó sẽ quảng cáo `https://music.example.com/oauth/spotify/ca
 
 | | |
 | --- | --- |
-| Hình ảnh | `ghcr.io/ahnafnafee/songmirror:latest` hỗ trợ AMD64 và ARM64. Mỗi bản dựng cũng được xuất bản với thẻ `sha-...` dành riêng cho cam kết; Các thẻ Git như `v1.2.3` xuất bản thêm `1.2.3`, `1.2` và `1`. Sử dụng [hướng dẫn hình ảnh container](../docker-image.md) để ghim một bản tóm tắt bất biến. |
+| Hình ảnh | `ghcr.io/daring667/soundpush:latest` hỗ trợ AMD64 và ARM64. Mỗi bản dựng cũng được xuất bản với thẻ `sha-...` dành riêng cho cam kết; Các thẻ Git như `v1.2.3` xuất bản thêm `1.2.3`, `1.2` và `1`. Sử dụng [hướng dẫn hình ảnh container](../docker-image.md) để ghim một bản tóm tắt bất biến. |
 | Cảng | Giao diện người dùng được xuất bản trên máy chủ 8888 (ánh xạ `8888:8080` trong `docker-compose.yml`; thay đổi phía máy chủ nếu nó xung đột). Giữ cổng HTTP này ở chế độ riêng tư. Dùng proxy ngược HTTPS để truy cập từ xa. |
 | Kiên trì | `./data` chứa thông tin xác thực, mã thông báo, bộ nhớ đệm, kho lưu trữ bài hát và ảnh chụp nhanh danh sách phát theo lịch trong `playlist_backups/`. Sao lưu nó để duy trì thiết lập và lưu trữ của bạn trong quá trình xây dựng lại. |
 | Tải xuống | Đặt `DOWNLOAD_DIR` (trong `.env` hoặc shell của bạn) vào thư mục nhạc chủ của bạn (ví dụ: `F:\Torrent\Music`); soạn liên kết gắn kết nó với `/music`. Từ Docker, đặt `JELLYFIN_URL` thành `http://host.docker.internal:8096`. |
@@ -655,7 +655,7 @@ Thêm một dịch vụ khác: lớp con `MirrorTarget`, triển khai ~8 phươn
 
 ## 📄 Giấy phép
 
-Bản quyền © 2026 [Ahnaf An Nafee](https://github.com/ahnafnafee).<br/>
+Bản quyền © 2026 [SoundPush contributors](https://github.com/daring667).<br/>
 Dự án này đã được cấp phép [MIT](../../LICENSE).
 
 [Gắn sao trên GitHub][stars-link] · [Về đầu trang](#readme-top)
@@ -664,10 +664,10 @@ Dự án này đã được cấp phép [MIT](../../LICENSE).
 
 [docker-start-badge]: https://img.shields.io/badge/Docker-CE4512?logo=docker&logoColor=white&style=for-the-badge
 [registry-badge]: https://img.shields.io/badge/GHCR-27221F?logo=github&logoColor=white&style=for-the-badge
-[registry-link]: https://github.com/ahnafnafee/songmirror/pkgs/container/songmirror
-[ci-shield]: https://img.shields.io/github/actions/workflow/status/ahnafnafee/songmirror/ci.yml?branch=main&label=CI&style=flat-square
-[ci-link]: https://github.com/ahnafnafee/songmirror/actions/workflows/ci.yml
+[registry-link]: https://github.com/daring667/soundpush/pkgs/container/soundpush
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/daring667/soundpush/ci.yml?branch=main&label=CI&style=flat-square
+[ci-link]: https://github.com/daring667/soundpush/actions/workflows/ci.yml
 [license-shield]: https://img.shields.io/badge/license-MIT-CE4512?style=flat-square
-[stars-shield]: https://img.shields.io/github/stars/ahnafnafee/songmirror?style=flat-square
-[stars-link]: https://github.com/ahnafnafee/songmirror/stargazers
-[website-link]: https://songmirror.ahnafnafee.dev/
+[stars-shield]: https://img.shields.io/github/stars/daring667/soundpush?style=flat-square
+[stars-link]: https://github.com/daring667/soundpush/stargazers
+[website-link]: https://daring667.github.io/soundpush/

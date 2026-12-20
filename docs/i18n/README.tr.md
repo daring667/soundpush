@@ -7,10 +7,8 @@
 **Çalma listelerin eşzamanlı kalsın.**<br>
 Zamanlanmış eşitlemeyi kendi sunucunda çalıştır, bir çalma listesini tek seferlik kopyala veya Jellyfin için yerel bir müzik kopyası tut. Ücretsiz ve açık kaynaklı.
 
-[![Docker ile çalıştır][docker-start-badge]](#quick-start)
-[![GHCR][registry-badge]][registry-link]
 
-[Rehberli kurulum](#guided-install) · [Desteklenen hizmetler](#supported-services) · [Özellikler](#features) · [Ekran görüntüleri](guide.tr.md#screenshots) · [Katkıda bulunun](#contributing) · [Web sitesi][website-link]
+[Rehberli kurulum](#guided-install) · [Desteklenen hizmetler](#supported-services) · [Özellikler](#features) · [Ekran görüntüleri](guide.tr.md#screenshots) · [Web sitesi](https://daring667.github.io/soundpush/)
 
 <!-- LANGUAGE NAVIGATION -->
 <p align="center"><a href="../../README.md" lang="en">English</a> · <a href="README.ar.md" lang="ar" dir="rtl">العربية</a> · <a href="README.tr.md" lang="tr">Türkçe</a> · <a href="README.es.md" lang="es">Español</a> · <a href="README.zh.md" lang="zh">简体中文</a> · <a href="README.fr.md" lang="fr">Français</a> · <a href="README.pt.md" lang="pt">Português</a> · <a href="README.de.md" lang="de">Deutsch</a> · <a href="README.ja.md" lang="ja">日本語</a> · <a href="README.hi.md" lang="hi">हिन्दी</a> · <a href="README.bn.md" lang="bn">বাংলা</a> · <a href="README.id.md" lang="id">Bahasa Indonesia</a> · <a href="README.ko.md" lang="ko">한국어</a> · <a href="README.it.md" lang="it">Italiano</a> · <a href="README.vi.md" lang="vi">Tiếng Việt</a> · <a href="README.ru.md" lang="ru">Русский</a></p>
@@ -31,13 +29,13 @@ Zamanlanmış eşitlemeyi kendi sunucunda çalıştır, bir çalma listesini tek
 **Linux / macOS**
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.sh) && sh -c "$script" sh latest
+script=$(curl -fsSL https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.sh) && sh -c "$script" sh latest
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts/install.ps1))) latest
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/daring667/soundpush/main/scripts/install.ps1))) latest
 ```
 
 Belirli bir sürümü yüklemek için `latest` yerine sürüm numarasını yazın, örneğin `0.2.9`. Sonraki Docker Compose komutlarını çalıştırmadan önce `cd soundpush` ile kurulum dizinine geçin.
@@ -83,32 +81,8 @@ Dili **Ayarlar → Genel → Dil** bölümünden değiştirin. Tarayıcının di
 
 [Kullanıcı kılavuzu](guide.tr.md)
 
-<a id="contributing"></a>
-
-## Katkıda bulunun
-
-Bir eşitleme sorunu bildirirken hangi müzik hizmetlerini kullandığınızı ve nasıl bir sonuç beklediğinizi belirtin. Kod düzeltmeleri, çeviriler ve belge iyileştirmeleriyle de katkıda bulunabilirsiniz.
-
-[Açık sorunlara göz atın](https://github.com/ahnafnafee/songmirror/issues) · [Bir müzik hizmeti ekleyin](../adding-a-provider.md)
-
-<a id="top-contributors"></a>
-
-### En çok katkıda bulunanlar
-
-[![En çok katkıda bulunanlar](https://contrib.rocks/image?repo=ahnafnafee/songmirror&max=8&columns=8)](https://github.com/ahnafnafee/songmirror/graphs/contributors)
-
-[GitHub’da katkıda bulunan herkesi görün](https://github.com/ahnafnafee/songmirror/graphs/contributors)
-
-[GitHub’da yıldız ver][stars-link] · [Başa dön](#readme-top)
-
-<!-- LINK GROUP -->
-
-[docker-start-badge]: https://img.shields.io/badge/Docker-CE4512?logo=docker&logoColor=white&style=for-the-badge
-[registry-badge]: https://img.shields.io/badge/GHCR-27221F?logo=github&logoColor=white&style=for-the-badge
-[registry-link]: https://github.com/ahnafnafee/songmirror/pkgs/container/songmirror
-[ci-shield]: https://img.shields.io/github/actions/workflow/status/ahnafnafee/songmirror/ci.yml?branch=main&label=CI&style=flat-square
-[ci-link]: https://github.com/ahnafnafee/songmirror/actions/workflows/ci.yml
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/daring667/soundpush/ci.yml?branch=main&label=CI&style=flat-square
+[ci-link]: https://github.com/daring667/soundpush/actions/workflows/ci.yml
 [license-shield]: https://img.shields.io/badge/license-MIT-CE4512?style=flat-square
-[stars-shield]: https://img.shields.io/github/stars/ahnafnafee/songmirror?style=flat-square
-[stars-link]: https://github.com/ahnafnafee/songmirror/stargazers
-[website-link]: https://songmirror.ahnafnafee.dev/
+[stars-shield]: https://img.shields.io/github/stars/daring667/soundpush?style=flat-square
+[stars-link]: https://github.com/daring667/soundpush/stargazers

@@ -95,7 +95,7 @@ class MusicBrainzImportLookup:
         response = requests.get(
             "https://musicbrainz.org/ws/2/recording",
             params={"query": query, "fmt": "json", "limit": 15},
-            headers={"User-Agent": "SoundPush/0.1 (https://github.com/ahnafnafee/songmirror)"},
+            headers={"User-Agent": "SoundPush/0.1 (https://github.com/daring667/soundpush)"},
             timeout=4,
         )
         response.raise_for_status()

@@ -56,7 +56,7 @@ def _open_private(path):
 
 
 class SettingsStore:
-    def __init__(self, dir=None, *, project_env=True):
+    def __init__(self, dir=None, *, project_env=True, base_env=None, managed_env_keys=None):
         # Default to $SOUNDPUSH_DATA_DIR (Docker points it at the /data bind mount) so
         # wizard-saved config + OAuth secrets land on the persistent volume, not
         # the container's ephemeral filesystem. Falls back to a local ./data.
@@ -66,6 +66,8 @@ class SettingsStore:
         self._json = self._dir / "settings.json"
         self.env_path = str(self._dir / "app.env")
         self._project_env = project_env
+        self._base_env = dict(base_env) if base_env is not None else None
+        self._managed_env_keys = frozenset(managed_env_keys) if managed_env_keys is not None else None
         self._allowed_keys = None
         self._data = self._read()
 
@@ -141,6 +143,15 @@ class SettingsStore:
         """Project scalar settings into the process env (engine reads os.getenv)."""
         with _ENV_LOCK:
             self._render_env()
+            if self._managed_env_keys is not None:
+                base = self._base_env or {}
+                for k in self._managed_env_keys:
+                    if k in base:
+                        os.environ[k] = base[k]
+                    else:
+                        os.environ.pop(k, None)
+                os.environ["SOUNDPUSH_DATA_DIR"] = str(self._dir)
+                os.environ["SOUNDPUSH_ENV_FILE"] = self.env_path
             for k, v in self._values().items():
                 if _scalar(v):
                     os.environ[k] = str(v)

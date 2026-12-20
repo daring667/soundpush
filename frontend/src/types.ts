@@ -907,3 +907,103 @@ export interface ImportJobResponse {
 export interface ImportListResponse {
   jobs: ImportJob[]
 }
+
+export interface UserProfile {
+  id: string
+  username: string
+  display_name: string
+  role: 'admin' | 'user'
+  disabled?: boolean
+  created_at: number
+  last_login_at?: number | null
+}
+
+export interface AuthSession {
+  enabled: boolean
+  authenticated: boolean
+  multiuser?: boolean
+  user?: UserProfile | null
+  providers?: string[]
+}
+
+export interface LibraryTrack {
+  id: string
+  provider: string
+  track_id: string
+  title: string
+  artist: string
+  album: string
+  album_art: string
+  isrc: string
+  duration_ms: number | null
+  source_url: string
+  notes: string
+  added_at: number
+  updated_at: number
+}
+
+export interface LibraryPage {
+  total: number
+  tracks: LibraryTrack[]
+  providers: string[]
+}
+
+export interface LibraryAddInput {
+  provider?: string
+  track_id?: string
+  title: string
+  artist?: string
+  album?: string
+  album_art?: string
+  isrc?: string
+  duration_ms?: number | null
+  source_url?: string
+  notes?: string
+}
+
+export interface AdminUserSummary extends UserProfile {
+  saved_tracks_count: number
+  accounts_count: number
+  sync_jobs_count: number
+  links_count: number
+  transfers_count: number
+}
+
+export interface AdminUsersResponse {
+  summary: {
+    total_users: number
+    active_users: number
+    disabled_users: number
+    admins: number
+    total_saved_tracks: number
+  }
+  users: AdminUserSummary[]
+}
+
+export interface AdminAccountSummary {
+  id: string
+  provider: string
+  label: string
+  is_default: boolean
+  configured: boolean
+}
+
+export interface AdminUserDetailResponse {
+  user: AdminUserSummary
+  accounts: AdminAccountSummary[]
+  sync_jobs: Array<{
+    id: string
+    name: string
+    mode: string
+    enabled: boolean
+    providers: string
+  }>
+  recent_transfers: Array<{
+    id: string
+    status: string
+    source: string
+    dest: string
+    created_at: string
+  }>
+  library: LibraryPage
+}

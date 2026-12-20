@@ -142,7 +142,7 @@ export const Film: React.FC<{ lite?: boolean }> = ({ lite = false }) => {
               Sound<span style={{ color: copper }}>Push</span>
             </div>
             <div style={{ ...reveal(localBeat, 1.12, muted), marginTop: 26, fontWeight: 660, fontSize: 38 }}>Free, open-source playlist sync</div>
-            <div style={{ ...reveal(localBeat, 1.75, copper), marginTop: 20, fontSize: 34 }}>songmirror.ahnafnafee.dev</div>
+            <div style={{ ...reveal(localBeat, 1.75, copper), marginTop: 20, fontSize: 34 }}>daring667.github.io/soundpush</div>
           </div>
           <div style={{ position: "absolute", right: 150, width: 490, height: 490, display: "grid", placeItems: "center" }}>
             {[0, 1, 2, 3].map(i => <div key={i} style={{

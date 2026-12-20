@@ -1,0 +1,202 @@
+"""Owner/admin management endpoints for multi-user SoundPush."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Body, HTTPException, Query, Request
+from starlette.concurrency import run_in_threadpool
+
+from ...services.users import LastAdminError, UserNotFoundError, UserStoreError
+
+router = APIRouter(prefix="/api/admin", tags=["Admin"])
+
+
+def _require_admin(request: Request) -> dict:
+    auth = getattr(request.app.state, "user_auth", None)
+    user = auth.current_user(request) if auth is not None else None
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sign in to SoundPush to continue.")
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Administrator access required.")
+    return user
+
+
+def _account_summaries(ws) -> list[dict]:
+    """Return only account labels/metadata and a boolean configured flag — never secrets."""
+    out = []
+    profiles = ws.account_profiles
+    for profile in profiles.list():
+        local_store = profiles.settings_for(profile.id)
+        values = local_store.load()
+        has_values = any(bool(str(v or "").strip()) for v in values.values())
+        visible = profile.show_in_accounts
+        if visible is None:
+            visible = (not profile.is_default) or has_values
+        if not visible and not has_values:
+            continue
+        out.append({
+            "id": profile.id,
+            "provider": profile.provider,
+            "label": profile.label,
+            "is_default": profile.is_default,
+            "configured": has_values,
+        })
+    return out
+
+
+async def _user_summary_stats(workspaces, user: dict) -> dict:
+    ws = await workspaces.get_workspace(user["id"], start=False)
+    accounts = await run_in_threadpool(_account_summaries, ws)
+    sync_jobs = await run_in_threadpool(ws.syncs.list)
+    links = await run_in_threadpool(ws.links.list)
+    transfers_page = await run_in_threadpool(ws.transfers.history.list, limit=1, offset=0)
+    return {
+        **user,
+        "accounts_count": len(accounts),
+        "sync_jobs_count": len(sync_jobs),
+        "links_count": len(links),
+        "transfers_count": int(transfers_page.get("total") or 0),
+    }
+
+
+@router.get("/users")
+async def list_users(request: Request):
+    _require_admin(request)
+    store = request.app.state.user_store
+    workspaces = request.app.state.workspaces
+    users = await run_in_threadpool(store.list_users)
+    enriched = [await _user_summary_stats(workspaces, u) for u in users]
+    total_tracks = await run_in_threadpool(store.total_tracks_count)
+    return {
+        "summary": {
+            "total_users": len(enriched),
+            "active_users": sum(1 for u in enriched if not u["disabled"]),
+            "disabled_users": sum(1 for u in enriched if u["disabled"]),
+            "admins": sum(1 for u in enriched if u["role"] == "admin"),
+            "total_saved_tracks": total_tracks,
+        },
+        "users": enriched,
+    }
+
+
+@router.get("/users/{user_id}")
+async def get_user_detail(user_id: str, request: Request):
+    _require_admin(request)
+    store = request.app.state.user_store
+    workspaces = request.app.state.workspaces
+    user = await run_in_threadpool(store.get_user, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    ws = await workspaces.get_workspace(user_id, start=False)
+    accounts = await run_in_threadpool(_account_summaries, ws)
+    sync_jobs = await run_in_threadpool(ws.syncs.list)
+    links = await run_in_threadpool(ws.links.list)
+    transfers_page = await run_in_threadpool(ws.transfers.history.list, limit=20, offset=0)
+    library_page = await run_in_threadpool(store.list_tracks, user_id, limit=50, offset=0)
+    return {
+        "user": {
+            **user,
+            "saved_tracks_count": library_page["total"],
+            "accounts_count": len(accounts),
+            "sync_jobs_count": len(sync_jobs),
+            "links_count": len(links),
+            "transfers_count": int(transfers_page.get("total") or 0),
+        },
+        "accounts": accounts,
+        "sync_jobs": [
+            {
+                "id": j.id,
+                "name": j.name,
+                "mode": j.mode,
+                "enabled": j.enabled,
+                "providers": j.providers,
+            }
+            for j in sync_jobs
+        ],
+        "recent_transfers": [
+            {
+                "id": row.get("id"),
+                "status": row.get("status"),
+                "source": (row.get("source") or {}).get("playlist_name") or (row.get("source") or {}).get("provider"),
+                "dest": (row.get("dest") or {}).get("playlist_name") or (row.get("dest") or {}).get("provider"),
+                "created_at": row.get("created_at"),
+            }
+            for row in (transfers_page.get("items") or [])
+        ],
+        "library": library_page,
+    }
+
+
+@router.get("/users/{user_id}/library")
+async def get_user_library(
+    user_id: str,
+    request: Request,
+    q: str = "",
+    provider: str = "",
+    offset: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+):
+    _require_admin(request)
+    store = request.app.state.user_store
+    user = await run_in_threadpool(store.get_user, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return await run_in_threadpool(
+        store.list_tracks, user_id, query=q, provider=provider, offset=offset, limit=limit
+    )
+
+
+@router.patch("/users/{user_id}")
+async def update_user(user_id: str, request: Request, body: dict = Body(...)):
+    admin = _require_admin(request)
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="Request body must be an object.")
+    unknown = set(body) - {"role", "disabled", "display_name"}
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Unknown field: {sorted(unknown)[0]}")
+    if user_id == admin["id"]:
+        if "disabled" in body and bool(body["disabled"]):
+            raise HTTPException(status_code=400, detail="You cannot disable your own account.")
+        if "role" in body and body["role"] != "admin":
+            raise HTTPException(status_code=400, detail="You cannot demote your own administrator role.")
+    if "disabled" in body and not isinstance(body["disabled"], bool):
+        raise HTTPException(status_code=422, detail="disabled must be a boolean.")
+    try:
+        updated = await run_in_threadpool(
+            request.app.state.user_store.update_user,
+            user_id,
+            role=body.get("role"),
+            disabled=body.get("disabled"),
+            display_name=body.get("display_name"),
+        )
+    except UserNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LastAdminError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except UserStoreError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if updated["disabled"]:
+        ws = request.app.state.workspaces._workspaces.get(user_id)
+        if ws is not None:
+            await ws.shutdown()
+    elif request.app.state.workspaces._running:
+        await request.app.state.workspaces.get_workspace(user_id, start=True)
+
+    return await _user_summary_stats(request.app.state.workspaces, updated)
+
+
+@router.delete("/users/{user_id}")
+async def delete_user(user_id: str, request: Request):
+    admin = _require_admin(request)
+    if user_id == admin["id"]:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account.")
+    store = request.app.state.user_store
+    workspaces = request.app.state.workspaces
+    try:
+        await run_in_threadpool(store.delete_user, user_id)
+    except UserNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LastAdminError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await workspaces.delete_user_workspace(user_id)
+    return {"ok": True}

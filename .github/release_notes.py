@@ -9,7 +9,7 @@ import tomllib
 
 SCRIPT = ".github/release_notes.py"
 NOTES = ".github/release-notes"
-REPOSITORY = "https://github.com/ahnafnafee/songmirror"
+REPOSITORY = "https://github.com/daring667/soundpush"
 SUBJECT = re.compile(r"^(\w+)(?:\([^)]+\))?(!)?:\s+(.+)$")
 MERGE = re.compile(r"^Merge pull request #\d+\b")
 VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
@@ -137,7 +137,7 @@ def installation_notes(tag, revision):
     archive = f"soundpush-{tag}.tar.gz"
     download = f"{REPOSITORY}/releases/download/{tag}/{archive}"
     docs = f"{REPOSITORY}/blob/{revision}/docs"
-    installer_root = "https://raw.githubusercontent.com/ahnafnafee/songmirror/main/scripts"
+    installer_root = "https://raw.githubusercontent.com/daring667/soundpush/main/scripts"
     version = tag.removeprefix("v")
     return f"""## Download and verify
 

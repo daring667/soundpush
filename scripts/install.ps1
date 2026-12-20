@@ -15,7 +15,7 @@ if ($LASTEXITCODE) { throw 'Could not connect to Docker.' }
 if ($containers -contains 'soundpush') {
     throw 'A SoundPush container already exists. Manage it from its existing installation.'
 }
-$registry = 'ghcr.io/ahnafnafee/songmirror'
+$registry = 'ghcr.io/daring667/soundpush'
 if ($Version -eq 'latest') {
     $image = "${registry}:latest"
     docker pull $image
@@ -23,11 +23,11 @@ if ($Version -eq 'latest') {
 } else {
     if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
         # The peeled ref sorts last for annotated tags.
-        $tags = @(git ls-remote --exit-code --sort=refname https://github.com/ahnafnafee/songmirror.git "refs/tags/$ref" "refs/tags/$ref^{}")
+        $tags = @(git ls-remote --exit-code --sort=refname https://github.com/daring667/soundpush.git "refs/tags/$ref" "refs/tags/$ref^{}")
         if ($LASTEXITCODE -eq 0 -and $tags.Count) { $ref = ($tags[-1] -split '\s+')[0] }
     }
     if ($ref -eq "v$Version") {
-        $ref = (Invoke-RestMethod "https://api.github.com/repos/ahnafnafee/songmirror/commits/refs/tags/$ref").sha
+        $ref = (Invoke-RestMethod "https://api.github.com/repos/daring667/soundpush/commits/refs/tags/$ref").sha
     }
     if ($ref -cnotmatch '^[a-f0-9]{40}$') { throw 'Invalid release commit.' }
     $image = "${registry}:sha-$($ref.Substring(0, 7))"
@@ -38,11 +38,11 @@ if ($Version -eq 'latest') {
     }
     if ($revision -ne $ref) {
         $image = "soundpush:git-$ref"
-        docker build --label "org.opencontainers.image.revision=$ref" -t $image "https://github.com/ahnafnafee/songmirror.git#$ref"
+        docker build --label "org.opencontainers.image.revision=$ref" -t $image "https://github.com/daring667/soundpush.git#$ref"
         if ($LASTEXITCODE) { throw 'Could not build the requested SoundPush release.' }
     }
 }
-$manifestUrl = "https://raw.githubusercontent.com/ahnafnafee/songmirror/$ref/docker-compose.yml"
+$manifestUrl = "https://raw.githubusercontent.com/daring667/soundpush/$ref/docker-compose.yml"
 $dir = New-Item -ItemType Directory -Path (Join-Path (Get-Location) 'soundpush')
 $previousImage = $env:SOUNDPUSH_IMAGE
 Push-Location -LiteralPath $dir.FullName
