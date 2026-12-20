@@ -80,7 +80,7 @@ function providerLogo(_marker, provider) {
   if (icon) return renderToStaticMarkup(createElement(icon, { className: 'service-logo', 'aria-hidden': true, focusable: false }))
   if (!providerImages[provider]) throw new Error(`Unknown service logo ${provider}`)
   const filename = providerImages[provider].pathname.split('/').pop()
-  return `<img class="service-logo" src="/assets/${filename}" width="17" height="17" alt="">`
+  return `<img class="service-logo" src="assets/${filename}" width="17" height="17" alt="">`
 }
 
 const trailer = new URL('trailer/', output)

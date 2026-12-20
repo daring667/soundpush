@@ -1,4 +1,4 @@
-export const siteUrl = 'https://songmirror.ahnafnafee.dev/'
+export const siteUrl = 'https://daring667.github.io/soundpush/'
 export const sitemapUrl = new URL('sitemap.xml', siteUrl).href
 export const searchPages = [siteUrl, new URL('trailer/', siteUrl).href]
 
