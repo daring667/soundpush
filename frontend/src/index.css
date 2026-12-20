@@ -1,0 +1,415 @@
+/* ============================================================
+   OMNI PLAYLIST SYNC — design tokens, per frontend/design-source/omni-theme.css
+   (cat. OPS-001 rev B). These are the default ("Putty") theme; other themes
+   override them as inline custom properties on <html> (src/lib/appearance.ts).
+   Fonts are bundled via @fontsource packages, imported in main.tsx, so
+   nothing is fetched from a CDN at runtime.
+   ============================================================ */
+
+@import 'tailwindcss';
+
+/* Class-based dark mode: toggled by the `dark` class on <html> (see
+   src/lib/appearance.ts), not solely the OS preference, so users can override it. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* ---- type ----
+     Google Sans Flex is a variable face with weight (1-1000) and width
+     (25-151%) axes, so body text and the stretched display voice share one
+     file. Fontsource registers it as "Google Sans Flex Variable". Scripts it
+     does not cover (Arabic, Indic, CJK) fall through to --font-system. */
+  --font-system: ui-sans-serif, system-ui, 'Noto Sans Arabic', 'Noto Sans Devanagari', 'Noto Sans Bengali', 'Nirmala UI', 'Microsoft YaHei', 'Yu Gothic', 'Malgun Gothic', sans-serif;
+  --font-sans: 'Google Sans Flex Variable', 'Google Sans Flex', 'Google Sans', var(--font-system);
+  --font-mono-fallback: ui-monospace, Menlo, 'Noto Sans Arabic', 'Nirmala UI', 'Microsoft YaHei', 'Yu Gothic', 'Malgun Gothic', monospace;
+  --font-mono: 'Google Sans Code Variable', 'Google Sans Code', var(--font-mono-fallback);
+  /* A family picked in Appearance > Font replaces --font-sans or --font-mono
+     inline on <html>, always followed by the fallback stack above. */
+  /* display voice = --font-sans at font-weight 850-900, font-stretch
+     115-125%, uppercase — see the .text-display utility below. For
+     mastheads, big states ("RUNNING…"), empty rooms — never controls. */
+
+  /* ---- surfaces (light · "putty hardware") ---- */
+  --color-bg: #ede6d8; /* page */
+  --color-surface: #f8f3e8; /* cards */
+  --color-surface-2: #efe8da; /* nested / hover / docks */
+  --color-inset: #e2d9c7; /* wells: feed, code, pair-code */
+  --color-field: #fffcf4; /* inputs */
+  --color-border: #cfc4ae;
+  --color-border-strong: #a79a81;
+  --color-overlay: rgb(30 25 20 / 0.45);
+
+  /* ---- text ---- */
+  --color-text: #1b1610;
+  --color-text-2: #4e463b;
+  --color-text-3: #6e6557;
+
+  /* ---- accent · Tangerine ---- */
+  --color-accent: #ba3d00;
+  --color-accent-hover: #a33400;
+  --color-accent-active: #912d00;
+  --color-accent-soft: rgb(186 61 0 / 0.11);
+  --color-on-accent: #ffffff;
+
+  /* ---- semantic (each with a -soft tint) ----
+     hold is YELLOW, not amber — so the tangerine accent owns orange. */
+  --color-success: #0c7745;
+  --color-success-soft: rgb(12 119 69 / 0.11); /* add */
+  --color-danger: #bb3748;
+  --color-danger-soft: rgb(187 55 72 / 0.1); /* remove */
+  --color-warning: #826300;
+  --color-warning-soft: rgb(130 99 0 / 0.13); /* hold */
+  --color-neutral: #6e6557;
+  --color-neutral-soft: rgb(110 101 87 / 0.1); /* miss */
+  --color-info: #2f66a8;
+  --color-info-soft: rgb(47 102 168 / 0.11);
+
+  /* ---- service identity · marks, dots, and badges ---- */
+  --color-svc-spotify: #128f43;
+  --color-svc-spotify-soft: rgb(18 143 67 / 0.11);
+  --color-svc-tidal: #171717;
+  --color-svc-tidal-soft: rgb(23 23 23 / 0.1);
+  --color-svc-qobuz: #0069c8;
+  --color-svc-qobuz-soft: rgb(0 105 200 / 0.11);
+  --color-svc-deezer: #7f2fbd;
+  --color-svc-deezer-soft: rgb(127 47 189 / 0.11);
+  --color-svc-amazon: #007eb9;
+  --color-svc-amazon-soft: rgb(0 126 185 / 0.11);
+  --color-svc-apple: #d93043;
+  --color-svc-apple-soft: rgb(217 48 67 / 0.1);
+  --color-svc-ytmusic: #c43227;
+  --color-svc-ytmusic-soft: rgb(196 50 39 / 0.1);
+  --color-svc-soundcloud: #bb4800;
+  --color-svc-soundcloud-soft: rgb(255 85 0 / 0.1);
+  --color-svc-lastfm: #e31b23;
+  --color-svc-lastfm-soft: rgb(227 27 35 / 0.1);
+  --color-svc-listenbrainz: #a75a00;
+  --color-svc-listenbrainz-soft: rgb(167 90 0 / 0.1);
+  --color-svc-subsonic: #24649b;
+  --color-svc-subsonic-soft: rgb(36 100 155 / 0.1);
+  --color-svc-jellyfin: #7a58c5;
+  --color-svc-jellyfin-soft: rgb(122 88 197 / 0.11);
+  --color-svc-emby: #2b7428;
+  --color-svc-emby-soft: rgb(43 116 40 / 0.11);
+  --color-svc-plex: #886300;
+  --color-svc-plex-soft: rgb(136 99 0 / 0.11);
+  --color-svc-mopidy: #2c64b8;
+  --color-svc-mopidy-soft: rgb(44 100 184 / 0.11);
+  --color-svc-lyrion: #4c6d21;
+  --color-svc-lyrion-soft: rgb(76 109 33 / 0.11);
+  --color-svc-anghami: #8432ba;
+  --color-svc-anghami-soft: rgb(132 50 186 / 0.11);
+  --color-svc-qqmusic: #00764f;
+  --color-svc-qqmusic-soft: rgb(0 118 79 / 0.11);
+  --color-svc-audiomack: #a35b00;
+  --color-svc-audiomack-soft: rgb(163 91 0 / 0.11);
+  --color-svc-gaana: #c6233a;
+  --color-svc-gaana-soft: rgb(198 35 58 / 0.11);
+  --color-svc-jiosaavn: #007363;
+  --color-svc-jiosaavn-soft: rgb(0 115 99 / 0.11);
+  --color-svc-linemusic: #087441;
+  --color-svc-linemusic-soft: rgb(8 116 65 / 0.11);
+  --color-svc-netease: #c32728;
+  --color-svc-netease-soft: rgb(195 39 40 / 0.11);
+  --color-svc-pandora: #235cb4;
+  --color-svc-pandora-soft: rgb(35 92 180 / 0.11);
+  --color-svc-vibe: #a81b6b;
+  --color-svc-vibe-soft: rgb(168 27 107 / 0.11);
+
+  /* ---- radii · squarer = steadier ---- */
+  --radius-chip: 6px; /* chips, glyph tiles, tracklist numbers */
+  --radius-control: 8px; /* buttons, inputs, selects */
+  --radius-card: 12px;
+  --radius-modal: 16px;
+  /* pills: rounded-full, reserved for status */
+
+  /* ---- machined-key bevel · every solid button + live toggle ---- */
+  --shadow-key: inset 0 1.5px 0 rgb(255 255 255 / 0.28), inset 0 -2px 0 rgb(0 0 0 / 0.32);
+
+  /* ---- shadows (weight in light theme; dark leans on borders) ---- */
+  --shadow-sm: 0 1px 2px rgb(43 36 26 / 0.06), 0 4px 14px -6px rgb(43 36 26 / 0.1);
+  --shadow-md: 0 6px 18px -6px rgb(43 36 26 / 0.16);
+  --shadow-lg: 0 24px 64px -16px rgb(43 36 26 / 0.3);
+
+  /* ---- motion ---- */
+  --ease-out-quart: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 120ms; /* hover, press */
+  --duration-base: 200ms; /* fades, toggles, feed rows in */
+  --duration-slow: 320ms; /* modals, drawer */
+}
+
+/* ---- dark theme overrides · "ink & signal lamp" ---- */
+.dark {
+  --color-bg: #121010;
+  --color-surface: #1a1716;
+  --color-surface-2: #231f1d;
+  --color-inset: #0b0a09;
+  --color-field: #161312;
+  --color-border: #322b26;
+  --color-border-strong: #4a4038;
+  --color-overlay: rgb(8 6 5 / 0.64);
+
+  --color-text: #f1ede5;
+  --color-text-2: #b7aea2;
+  --color-text-3: #8d8478;
+
+  --color-accent: #ff6b2c;
+  --color-accent-hover: #ff824d;
+  --color-accent-active: #f0570f;
+  --color-accent-soft: rgb(255 107 44 / 0.14);
+  --color-on-accent: #241000;
+
+  --color-success: #5fc985;
+  --color-success-soft: rgb(95 201 133 / 0.13);
+  --color-danger: #e5646e;
+  --color-danger-soft: rgb(229 100 110 / 0.13);
+  --color-warning: #e9c43c;
+  --color-warning-soft: rgb(233 196 60 / 0.15);
+  --color-neutral: #9a9186;
+  --color-neutral-soft: rgb(154 145 134 / 0.13);
+  --color-info: #7fa9de;
+  --color-info-soft: rgb(127 169 222 / 0.13);
+
+  --color-svc-spotify: #3bce6e;
+  --color-svc-spotify-soft: rgb(59 206 110 / 0.13);
+  --color-svc-tidal: #f5f5f5;
+  --color-svc-tidal-soft: rgb(245 245 245 / 0.13);
+  --color-svc-qobuz: #55aaff;
+  --color-svc-qobuz-soft: rgb(85 170 255 / 0.14);
+  --color-svc-deezer: #c879ff;
+  --color-svc-deezer-soft: rgb(200 121 255 / 0.14);
+  --color-svc-amazon: #43d7ee;
+  --color-svc-amazon-soft: rgb(67 215 238 / 0.14);
+  --color-svc-apple: #fa5c71;
+  --color-svc-apple-soft: rgb(250 92 113 / 0.12);
+  --color-svc-ytmusic: #f4453e;
+  --color-svc-ytmusic-soft: rgb(244 69 62 / 0.12);
+  --color-svc-soundcloud: #ff8d52;
+  --color-svc-soundcloud-soft: rgb(255 85 0 / 0.14);
+  --color-svc-lastfm: #f4525a;
+  --color-svc-lastfm-soft: rgb(244 82 90 / 0.13);
+  --color-svc-listenbrainz: #ffb753;
+  --color-svc-listenbrainz-soft: rgb(255 183 83 / 0.13);
+  --color-svc-subsonic: #75b6ed;
+  --color-svc-subsonic-soft: rgb(117 182 237 / 0.13);
+  --color-svc-jellyfin: #ae8cec;
+  --color-svc-jellyfin-soft: rgb(174 140 236 / 0.13);
+  --color-svc-emby: #64ca57;
+  --color-svc-emby-soft: rgb(100 202 87 / 0.13);
+  --color-svc-plex: #f4c226;
+  --color-svc-plex-soft: rgb(244 194 38 / 0.13);
+  --color-svc-mopidy: #79aeff;
+  --color-svc-mopidy-soft: rgb(121 174 255 / 0.13);
+  --color-svc-lyrion: #b9e682;
+  --color-svc-lyrion-soft: rgb(185 230 130 / 0.13);
+  --color-svc-anghami: #d285ff;
+  --color-svc-anghami-soft: rgb(210 133 255 / 0.13);
+  --color-svc-qqmusic: #38d99b;
+  --color-svc-qqmusic-soft: rgb(56 217 155 / 0.13);
+  --color-svc-audiomack: #ffac40;
+  --color-svc-audiomack-soft: rgb(255 172 64 / 0.13);
+  --color-svc-gaana: #ff677c;
+  --color-svc-gaana-soft: rgb(255 103 124 / 0.13);
+  --color-svc-jiosaavn: #36d6bf;
+  --color-svc-jiosaavn-soft: rgb(54 214 191 / 0.13);
+  --color-svc-linemusic: #43d98a;
+  --color-svc-linemusic-soft: rgb(67 217 138 / 0.13);
+  --color-svc-netease: #ff7272;
+  --color-svc-netease-soft: rgb(255 114 114 / 0.13);
+  --color-svc-pandora: #79adff;
+  --color-svc-pandora-soft: rgb(121 173 255 / 0.13);
+  --color-svc-vibe: #ff72ba;
+  --color-svc-vibe-soft: rgb(255 114 186 / 0.13);
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 6px 18px -6px rgb(0 0 0 / 0.45);
+  --shadow-lg: 0 24px 64px -16px rgb(0 0 0 / 0.65);
+}
+
+/* ---- base ---- */
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color-scheme: light dark;
+  }
+  html[dir='rtl'] {
+    --progress-start: 100%;
+    --progress-end: -400%;
+  }
+  body {
+    background: var(--color-bg);
+    color: var(--color-text);
+  }
+  /* Commands and addresses keep their reading order inside Arabic text.
+     Isolation prevents their punctuation from reordering nearby labels. */
+  code {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+  pre,
+  input[type='url'],
+  input[type='email'] {
+    direction: ltr;
+    text-align: left;
+    unicode-bidi: isolate;
+  }
+  /* High-contrast themes widen the ring through --focus-ring-width. */
+  :focus-visible {
+    outline: none;
+    box-shadow:
+      0 0 0 2px var(--color-bg),
+      0 0 0 calc(2px + var(--focus-ring-width, 2px)) var(--color-accent);
+    border-radius: var(--radius-control);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* ---- utilities ---- */
+@layer utilities {
+  /* The "display voice": mastheads, big status states ("RUNNING…"), empty
+     rooms — never controls. Font size/color are the caller's; this only
+     fixes the weight/width/case that make it read as a distinct register. */
+  .text-display {
+    font-weight: 900;
+    font-stretch: 120%;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+  /* Extra tracking interrupts connected Arabic letters and adds noise to
+     Indic scripts. Keep their native shaping in display and utility text. */
+  :is(:lang(ar), :lang(hi), :lang(bn)) :is(.text-display, [class*='tracking-']) {
+    letter-spacing: normal;
+    font-stretch: normal;
+  }
+}
+
+/* A sliding indicator for genuinely-indeterminate progress (a transfer in
+   flight has no percentage to report) — referenced via the arbitrary
+   `[animation:indeterminate-bar_...]` syntax. `prefers-reduced-motion`
+   already zeroes every animation-duration globally (see @layer base above),
+   so this needs no separate reduced-motion handling. */
+@keyframes indeterminate-bar {
+  0% {
+    transform: translateX(var(--progress-start, -100%));
+  }
+  100% {
+    transform: translateX(var(--progress-end, 400%));
+  }
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+html,
+body {
+  /* Defense in depth against sideways page scroll on narrow viewports.
+     `clip` (not `hidden`) deliberately — per the CSS Overflow spec, pairing
+     `overflow-y: visible` (the default, left alone here) with
+     `overflow-x: hidden` forces the y-axis to compute as `auto`, turning
+     `body` into an unexpected extra scroll container that can break
+     `position: sticky` children (the nav bar). `clip` doesn't trigger that
+     coupling. This is a safety net, not a substitute for components sizing
+     themselves to fit. */
+  overflow-x: clip;
+}
+
+body {
+  @apply antialiased;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* A picked font may ship a single weight; let headings synthesize bold
+   instead of losing the hierarchy. The bundled default keeps real weights. */
+html[data-font='custom'] body {
+  font-synthesis: weight style;
+}
+
+/* Slim, low-contrast scrollbars for inset wells (live feed, etc). */
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+.thin-scrollbar::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background-color: var(--color-border-strong);
+  border-radius: 9999px;
+}
+
+/* Playlist inspection can exceed 1,000 tracks. Keep the real ordered DOM for
+   find/accessibility while letting the browser skip paint/layout off-screen. */
+.playlist-track-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 56px;
+}
+
+/* ---- high contrast (data-contrast="high" from src/lib/appearance.ts) ----
+   Tinted status chips get a solid edge so the tint never carries meaning
+   alone, and inline links in content are underlined. */
+html[data-contrast='high'] :is(.bg-success-soft, .bg-danger-soft, .bg-warning-soft, .bg-info-soft, .bg-neutral-soft, .bg-accent-soft) {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+html[data-contrast='high'] main a:not([class*='bg-'], [class*='border']) {
+  text-decoration-line: underline;
+  text-underline-offset: 0.18em;
+}
+
+/* ---- Windows High Contrast and other forced color modes ----
+   Box shadows and author backgrounds are dropped, so focus rings, control
+   edges, selected states, switches and progress fills are restated with
+   system colors. Theme and color swatches keep their real colors. */
+@media (forced-colors: active) {
+  button,
+  [role='button'] {
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+  }
+  :is([role='radio'], [role='tab'], [role='option'])[aria-checked='true'],
+  [aria-selected='true'],
+  [aria-current='page'],
+  [aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  :focus-visible {
+    outline: 3px solid CanvasText;
+    outline-offset: 2px;
+  }
+  [role='switch'] > span[aria-hidden='true'] {
+    forced-color-adjust: none;
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+  [role='switch'] > span[aria-hidden='true'] > span {
+    background: CanvasText;
+  }
+  [role='switch'][aria-checked='true'] > span[aria-hidden='true'] {
+    background: Highlight;
+  }
+  [role='switch'][aria-checked='true'] > span[aria-hidden='true'] > span {
+    background: HighlightText;
+  }
+  [role='progressbar'] {
+    border: 1px solid CanvasText;
+  }
+  [role='progressbar'] > * {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .swatch {
+    forced-color-adjust: none;
+  }
+}

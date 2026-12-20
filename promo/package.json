@@ -1,0 +1,27 @@
+{
+  "name": "soundpush-promo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Remotion promo video for SoundPush",
+  "scripts": {
+    "start": "pnpm run prepare:film && remotion studio",
+    "prepare:film": "node scripts/capture-product.cjs && node scripts/build-soundtrack.mjs",
+    "build:assets": "node scripts/build-assets.mjs",
+    "render:mp4": "pnpm run prepare:film && remotion render SoundPushPromo out/soundpush-demo.mp4 --codec=h264 --crf=18",
+    "render:lite": "pnpm run prepare:film && remotion render SoundPushPromoLite out/soundpush-lite.mp4 --codec=h264 --crf=16",
+    "still": "pnpm run prepare:film && remotion still SoundPushPromo out/still.png",
+    "upgrade": "remotion upgrade"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.547",
+    "@remotion/google-fonts": "4.0.547",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.547"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "typescript": "5.6.3"
+  }
+}

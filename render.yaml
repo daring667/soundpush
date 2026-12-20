@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: soundpush
+    runtime: docker
+    dockerfilePath: ./deploy/render/Dockerfile
+    plan: starter
+    autoDeployTrigger: off
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SOUNDPUSH_AUTH_USERNAME
+        sync: false
+      - key: SOUNDPUSH_AUTH_PASSWORD
+        sync: false
+      - key: SOUNDPUSH_DOWNLOAD_DIR
+        value: /data/downloads
+    disk:
+      name: soundpush-data
+      mountPath: /data
+      sizeGB: 5

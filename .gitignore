@@ -1,0 +1,53 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Local Cloudflare tooling
+.wrangler/
+
+# Virtual environments
+.venv
+
+# Local secrets / auth / state
+.env
+*.log
+.cache
+.cache-*
+*_resolve_cache.json
+*_resolve_cache.json.lock
+song_cache.db
+spotify_tracks_cache.json
+download_state.json
+ytmusic_browser.json
+ytmusic_oauth.json
+anghami_oauth.json
+data/
+downloads/
+
+# Local provider research notes
+docs/monochrome-flac-assessment.md
+docs/qobuz-web-api-assessment.md
+
+# Obsolete state from the old Apple->Spotify direction
+synced_isrcs.json
+apple_spotify_uri_cache.json
+
+# Remotion promo project
+promo/node_modules
+promo/out
+promo/public/audio/
+promo/public/footage/
+
+# Local task verification state
+.unlazy/
+.unlazy-hook-state.json
+.claude/settings.local.json
+.claude/launch.json
+
+# Local AI workflow state and project-local tool bootstrap
+.claude-flow/
+.tools/
