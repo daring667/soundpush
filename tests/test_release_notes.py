@@ -104,6 +104,32 @@ def test_release_allows_an_explicit_major_request_without_app_changes(repo):
     assert release_required(repo, base)
 
 
+def test_first_release_when_the_release_generator_is_in_the_root_commit(tmp_path):
+    git(tmp_path, "init", "-b", "main")
+    git(tmp_path, "config", "user.email", "release-test@example.invalid")
+    git(tmp_path, "config", "user.name", "Release Test")
+    git(tmp_path, "config", "commit.gpgsign", "false")
+    git(tmp_path, "config", "tag.gpgSign", "false")
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.1.0"\n')
+    notes = tmp_path / ".github" / "release-notes"
+    notes.mkdir(parents=True)
+    shutil.copyfile(RELEASE_SCRIPT, notes.parent / RELEASE_SCRIPT.name)
+    (notes / "spotify.md").write_text(
+        "# Better Shazam to Spotify playlist imports\n\nImport a Shazam CSV into Spotify.\n",
+        encoding="utf-8",
+    )
+    git(tmp_path, "add", ".github", "pyproject.toml")
+    git(tmp_path, "commit", "-m", "feat: initial SoundPush history")
+    commit_files(tmp_path, "fix: polish imports", "soundpush/__init__.py")
+
+    assert release_required(tmp_path, "0" * 40)
+    values, body = metadata(tmp_path)
+    assert values["tag"] == "v0.1.1"
+    assert values["previous_tag"] == ""
+    assert values["title"] == "SoundPush v0.1.1 — Better Shazam to Spotify playlist imports"
+    assert body.startswith("Import a Shazam CSV into Spotify.\n\n## Download and verify\n")
+
+
 def test_first_release_uses_project_version_and_curated_headline(repo):
     values, body = metadata(repo)
     assert values == {

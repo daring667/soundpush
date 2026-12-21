@@ -29,8 +29,8 @@ def git(*arguments):
     ).strip()
 
 
-def commits(revision_range):
-    return git("log", "--format=%B", "-z", revision_range).split("\0")
+def commits(*revision_range):
+    return git("log", "--format=%B", "-z", *revision_range).split("\0")
 
 
 def subject_of(message):
@@ -97,13 +97,21 @@ def previous_release(history):
     for commit, tag in reversed(history[:-1]):
         if tags.get(tag) == commit:
             return commit, tag
-    return git("rev-parse", f"{history[0][0]}^1"), ""
+    # A repository whose history starts with the release generator has no
+    # commit before its first release. An empty base means "everything".
+    first = history[0][0]
+    parents = git("rev-list", "--parents", "-n", "1", first).split()
+    return (parents[1], "") if len(parents) > 1 else ("", "")
 
 
 def note_fragments(base, revision):
-    changed = git("diff", "--diff-filter=A", "--name-only", "-z", base, revision, "--", NOTES)
+    if base:
+        changed = git("diff", "--diff-filter=A", "--name-only", "-z", base, revision, "--", NOTES)
+        paths = [path for path in changed.split("\0") if path.endswith(".md")]
+    else:
+        paths = git("ls-tree", "-r", "--name-only", revision, "--", NOTES).splitlines()
     fragments = []
-    for path in changed.split("\0"):
+    for path in paths:
         if not path.endswith(".md"):
             continue
         text = git("show", f"{revision}:{path}")
@@ -196,7 +204,8 @@ def main():
         headline, lead = fragments[0]
         notes = "\n\n".join([lead, *(f"## {title}\n\n{body}" for title, body in fragments[1:])])
     else:
-        headline, notes = default_notes(tag, commits(f"{base}..{revision}"))
+        messages = commits(f"{base}..{revision}") if base else commits("--root", revision)
+        headline, notes = default_notes(tag, messages)
     headline = " ".join(headline.replace("`", "").split())
     title = f"SoundPush {tag} — {headline}"
     args.notes.write_text(f"{notes}\n\n{installation_notes(tag, revision)}\n", encoding="utf-8")
