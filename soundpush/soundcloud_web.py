@@ -57,8 +57,62 @@ def _browser_verification_required(response):
             and (url.path == "/captcha" or url.path.startswith("/captcha/")))
 
 
-def _request(method, url, *, authorization, body=None):
-    headers = {"Authorization": authorization, "Accept": "application/json"}
+_BROWSER_HEADER_LIMITS = {
+    "accept-language": 512,
+    "origin": 256,
+    "referer": 1024,
+    "user-agent": 1024,
+    "x-datadome-clientid": 4096,
+}
+
+
+def _browser_headers(raw):
+    """Keep only the non-secret browser context needed to replay API calls."""
+    headers = selected_headers(raw, set(_BROWSER_HEADER_LIMITS))
+    safe = {}
+    for name, value in headers.items():
+        if not value or len(value) > _BROWSER_HEADER_LIMITS[name]:
+            continue
+        if name == "origin" and value.rstrip("/") != "https://soundcloud.com":
+            continue
+        if name == "referer":
+            url = urlsplit(value)
+            if url.scheme != "https" or url.netloc != "soundcloud.com":
+                continue
+        if name == "x-datadome-clientid" and not re.fullmatch(r"[!-~]{1,4096}", value):
+            continue
+        safe[name] = value
+    return safe
+
+
+def _stored_browser_headers(value):
+    if not isinstance(value, dict):
+        return {}
+    safe = {}
+    for name, candidate in value.items():
+        key = str(name).strip().casefold()
+        if key not in _BROWSER_HEADER_LIMITS or not isinstance(candidate, str):
+            continue
+        normalized = candidate.strip()
+        if not normalized or len(normalized) > _BROWSER_HEADER_LIMITS[key]:
+            continue
+        if any(char in normalized for char in "\r\n"):
+            continue
+        if key == "origin" and normalized.rstrip("/") != "https://soundcloud.com":
+            continue
+        if key == "referer":
+            url = urlsplit(normalized)
+            if url.scheme != "https" or url.netloc != "soundcloud.com":
+                continue
+        if key == "x-datadome-clientid" and not re.fullmatch(r"[!-~]{1,4096}", normalized):
+            continue
+        safe[key] = normalized
+    return safe
+
+
+def _request(method, url, *, authorization, body=None, browser_headers=None):
+    headers = {"Authorization": authorization, "Accept": "application/json",
+               **(browser_headers or {})}
     payload = None
     if body is not None:
         payload = json.dumps(body).encode("utf-8")
@@ -106,7 +160,11 @@ def parse_browser_request(raw):
         raise ValueError("Copy the signed-in SoundCloud /me/library/all request as cURL")
     values = parse_qs(requests[0].query).get("client_id", [])
     auth = selected_headers(raw, {"authorization"}).get("authorization")
-    return _credentials(auth, values[0] if len(values) == 1 else None)
+    parsed = _credentials(auth, values[0] if len(values) == 1 else None)
+    browser_headers = _browser_headers(raw)
+    if browser_headers:
+        parsed["browser_headers"] = browser_headers
+    return parsed
 
 
 class SoundCloudWeb:
@@ -124,6 +182,7 @@ class SoundCloudWeb:
             self.credentials = _credentials(session.get("authorization"), session.get("client_id"))
         except ValueError as exc:
             raise SoundCloudAuthError("Paste a fresh SoundCloud browser request") from exc
+        self._browser_headers = _stored_browser_headers(session.get("browser_headers"))
         self._user_id = session.get("user_id")
         captured_at = session.get("captured_at")
         self._refresh_after = (captured_at + _RENEW_AFTER if self._session_file
@@ -138,8 +197,9 @@ class SoundCloudWeb:
         # A pagination URL may carry its own client_id. Keep the one from the
         # selected browser session and preserve the provider's cursor.
         query = {**parse_qs(parts.query), **(params or {}), "client_id": credentials["client_id"]}
+        extra = {"browser_headers": self._browser_headers} if self._browser_headers else {}
         return _request(method, parts._replace(query=urlencode(query, doseq=True)).geturl(),
-                        authorization=credentials["authorization"], body=json)
+                        authorization=credentials["authorization"], body=json, **extra)
 
     def _renew(self, rejected, *, ahead=False):
         with BROWSER_SESSION_LOCK:

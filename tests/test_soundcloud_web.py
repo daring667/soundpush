@@ -50,6 +50,61 @@ def test_browser_request_keeps_only_the_session_and_client_id():
         parse_browser_request(pasted("token").replace("OAuth", "Bearer"))
 
 
+def test_browser_request_replays_safe_browser_headers(monkeypatch):
+    raw = (
+        f"curl '{WEB_API}/me/library/all?client_id={BOOKMARK}&limit=10' "
+        "-H 'authorization: OAuth token' "
+        "-H 'User-Agent: Mozilla/5.0 Firefox/162.0' "
+        "-H 'Accept-Language: ru-RU,ru;q=0.9' "
+        "-H 'Referer: https://soundcloud.com/' "
+        "-H 'Origin: https://soundcloud.com' "
+        "-H 'x-datadome-clientid: abcDEF_-~123' "
+        "-H 'cookie: secret=ignored'"
+    )
+    parsed = parse_browser_request(raw)
+    assert parsed["browser_headers"] == {
+        "accept-language": "ru-RU,ru;q=0.9",
+        "origin": "https://soundcloud.com",
+        "referer": "https://soundcloud.com/",
+        "user-agent": "Mozilla/5.0 Firefox/162.0",
+        "x-datadome-clientid": "abcDEF_-~123",
+    }
+    hostile = parse_browser_request(
+        raw.replace("Referer: https://soundcloud.com/", "Referer: https://example.org/phish")
+        .replace("Origin: https://soundcloud.com", "Origin: https://example.org")
+    )
+    assert "referer" not in hostile.get("browser_headers", {})
+    assert "origin" not in hostile.get("browser_headers", {})
+
+    class Response(BytesIO):
+        status = 200
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            self.close()
+
+    seen = []
+
+    def open_(request, *, timeout):
+        seen.append({key.lower(): value for key, value in request.header_items()})
+        return Response(b'{"id": 1, "username": "listener"}')
+
+    monkeypatch.setattr(soundcloud_web._WEB_OPENER, "open", open_)
+    assert SoundCloudWeb(parsed).profile()["username"] == "listener"
+    assert seen == [{
+        "authorization": "OAuth token",
+        "accept": "application/json",
+        "accept-language": "ru-RU,ru;q=0.9",
+        "origin": "https://soundcloud.com",
+        "referer": "https://soundcloud.com/",
+        "user-agent": "Mozilla/5.0 Firefox/162.0",
+        "x-datadome-clientid": "abcDEF_-~123",
+    }]
+
+
 def test_renewal_page_request_requires_soundcloud_and_stores_scoped_cookies():
     raw = "curl 'https://soundcloud.com/you/sets' -b 'oauth_token=old; sc_session=session; _ga=analytics; datadome=check'"
     cookies = parse_page_request(raw)

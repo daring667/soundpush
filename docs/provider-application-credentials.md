@@ -17,8 +17,10 @@ Open Developer Tools → **Network**, reload the page, then copy the request to
 into SoundPush. In **Network → Doc**, copy the `soundcloud.com/you/sets`
 document request as **Copy as cURL (bash)** and paste it into the renewal
 field. Both requests are required and must come from the same signed-in tab.
-SoundPush saves the authorization header, client ID, and supplied site cookies
-privately for that profile.
+SoundPush saves the authorization header, client ID, supplied site cookies,
+and the copied request's non-secret browser context (User-Agent,
+Accept-Language, Referer, Origin, and x-datadome-clientid) privately for that
+profile.
 
 When a token has been stored for about 50 minutes, SoundPush tries to renew it
 before the next web API call. It also attempts renewal after HTTP 401. It opens
