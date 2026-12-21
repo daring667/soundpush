@@ -331,14 +331,9 @@ async function main() {
     const listedCount = accounts.filter(account => account.show_in_accounts).length
     const connectedCount = accounts.filter(account => account.show_in_accounts && account.state === 'connected').length
     await page.getByText(`${connectedCount} of ${listedCount} up to date`, { exact: true }).waitFor()
-    await page.getByRole('button', { name: "What's new Unread updates", exact: true }).click()
-    const updates = page.getByRole('dialog', { name: "What's new", exact: true })
-    await updates.getByText('Audiomack', { exact: true }).waitFor()
-    await updates.getByRole('button', { name: 'Close', exact: true }).click()
-    await page.reload()
-    await page.getByRole('button', { name: "What's new", exact: true }).waitFor()
+    assert.equal(await page.getByRole('button', { name: "What's new", exact: false }).count(), 0)
     await page.goto(base + '/accounts')
-    console.log("PASS: Accounts puts attention first, links Amazon Music, and shows connection refresh progress. The dashboard omits unadded services and marks viewed updates as read.")
+    console.log("PASS: Accounts puts attention first, links Amazon Music, and shows connection refresh progress. The dashboard omits unadded services and has no What's new button.")
     const cloudCard = page.locator('[data-tour="account-card"]').filter({ has: page.getByRole('heading', { name: 'SoundCloud', exact: true }) })
     await cloudCard.getByRole('button', { name: 'Connect', exact: true }).click()
     const cloudDialog = page.getByRole('dialog')

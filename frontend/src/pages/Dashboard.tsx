@@ -7,7 +7,6 @@ import { OngoingTransfers } from '@/components/dashboard/OngoingTransfers'
 import { SyncControlCard } from '@/components/dashboard/SyncControlCard'
 import { SyncsPanel } from '@/components/dashboard/SyncsPanel'
 import { YourServices } from '@/components/dashboard/YourServices'
-import { WhatsNew } from '@/components/dashboard/WhatsNew'
 import { Card } from '@/components/ui/Card'
 import { useAccounts } from '@/hooks/useAccounts'
 import { useSettings } from '@/hooks/useSettings'
@@ -38,7 +37,6 @@ export default function Dashboard() {
       <div className="flex flex-col gap-5 lg:flex-row lg:items-stretch lg:gap-6">
         <div className="flex min-w-0 flex-1 flex-col items-start gap-3">
           <Hero accounts={listedAccounts} status={status} displayName={settings?.DISPLAY_NAME} />
-          <WhatsNew />
         </div>
         <SyncControlCard status={status} statusError={Boolean(error)} onQueued={refreshAll} />
       </div>
