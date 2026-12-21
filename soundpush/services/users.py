@@ -168,8 +168,15 @@ class UserStore:
             conn.close()
 
     def _init_schema(self) -> None:
-        with self._connect(immediate=True) as conn:
+        # Older SQLite builds refuse to switch journal mode inside a
+        # transaction, so enable WAL on its own connection first.
+        conn = sqlite3.connect(str(self._db_path), timeout=30.0, isolation_level=None)
+        try:
+            conn.execute("PRAGMA busy_timeout = 5000")
             conn.execute("PRAGMA journal_mode = WAL")
+        finally:
+            conn.close()
+        with self._connect(immediate=True) as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS users (

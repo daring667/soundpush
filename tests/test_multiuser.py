@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from soundpush.engine.logs import Event
 from soundpush.providers import SUPPORTED_PROVIDER_SET
 from soundpush.services.settings import SettingsStore
+from soundpush.services.users import UserStore
 from soundpush.web import create_app
 
 HEADERS = {"X-SoundPush-Request": "1"}
@@ -44,6 +45,18 @@ def _login(client: TestClient, username: str, password: str = "friend-pass-123")
         headers=HEADERS,
         json={"username": username, "password": password},
     )
+
+
+def test_user_store_enables_wal_outside_transaction(tmp_path):
+    import sqlite3
+
+    store = UserStore(tmp_path)
+    conn = sqlite3.connect(store.db_path)
+    try:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+        assert conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+    finally:
+        conn.close()
 
 
 def test_first_user_is_admin_and_auth_boundaries(multi_app):
