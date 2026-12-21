@@ -56,6 +56,15 @@ export default function Library() {
 
   const tracks = data?.tracks ?? []
   const total = data?.total ?? 0
+  const pageCount = Math.ceil(total / PAGE_LIMIT)
+  const currentPage = Math.floor(offset / PAGE_LIMIT) + 1
+  const visiblePages = Array.from({ length: pageCount }, (_, index) => index + 1)
+    .filter((page) => page === 1 || page === pageCount || Math.abs(page - currentPage) <= 2)
+  const pageItems: Array<number | 'ellipsis'> = []
+  visiblePages.forEach((page, index) => {
+    if (index > 0 && page - visiblePages[index - 1] > 1) pageItems.push('ellipsis')
+    pageItems.push(page)
+  })
   const readableAccounts = useMemo(
     () => (accounts ?? []).filter(canBeSyncSource),
     [accounts],
@@ -166,16 +175,21 @@ export default function Library() {
 
       <Card className="p-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
-          <div className="relative">
-            <LuSearch className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-text-3" aria-hidden="true" />
-            <input
-              type="search"
-              aria-label={t("Search tracks")}
-              placeholder={t("Search by title, artist, album, ISRC…")}
-              value={query}
-              onChange={(e) => { setQuery(e.target.value); setOffset(0) }}
-              className={`${FIELD_INPUT_CLASSES} ps-9`}
-            />
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <label htmlFor="library-search" className="text-[12.5px] font-semibold text-text-2">
+              {t("Search tracks")}
+            </label>
+            <div className="relative h-11 md:h-[42px]">
+              <LuSearch className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-text-3" aria-hidden="true" />
+              <input
+                id="library-search"
+                type="search"
+                placeholder={t("Search by title, artist, album, ISRC…")}
+                value={query}
+                onChange={(e) => { setQuery(e.target.value); setOffset(0) }}
+                className={`${FIELD_INPUT_CLASSES} ps-9`}
+              />
+            </div>
           </div>
           <SelectField
             label={t("Filter by service")}
@@ -184,6 +198,17 @@ export default function Library() {
             options={providerOptions}
           />
         </div>
+        {(query || provider) && (
+          <div className="mt-2 flex justify-end">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => { setQuery(''); setProvider(''); setOffset(0) }}
+            >
+              {t("Clear filters")}
+            </Button>
+          </div>
+        )}
       </Card>
 
       {isLoading && !data ? (
@@ -197,7 +222,7 @@ export default function Library() {
         />
       ) : (
         <Card className="overflow-hidden">
-          <div className="flex items-center justify-between border-b border-border px-4 py-2.5 text-xs text-text-3">
+          <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5 text-xs text-text-3 md:grid-cols-[auto_1fr_auto]">
             <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-text-2">
               <input
                 type="checkbox"
@@ -206,7 +231,44 @@ export default function Library() {
               />
               {t("Select page")}
             </label>
-            <span>
+            {pageCount > 1 && (
+              <nav aria-label={t("Page")} className="col-span-2 flex items-center justify-center gap-1 md:col-span-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t("Previous")}
+                  disabled={currentPage === 1}
+                  onClick={() => setOffset((currentPage - 2) * PAGE_LIMIT)}
+                >
+                  {t("Previous")}
+                </Button>
+                {pageItems.map((page, index) => page === 'ellipsis' ? (
+                  <span key={`ellipsis-${index}`} aria-hidden="true" className="px-1 text-text-3">…</span>
+                ) : (
+                  <Button
+                    key={page}
+                    variant={page === currentPage ? 'primary' : 'ghost'}
+                    size="sm"
+                    aria-label={`${t("Page")} ${formatNumber(page)}`}
+                    aria-current={page === currentPage ? 'page' : undefined}
+                    className="min-w-8 px-2 font-mono"
+                    onClick={() => setOffset((page - 1) * PAGE_LIMIT)}
+                  >
+                    {formatNumber(page)}
+                  </Button>
+                ))}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t("Next")}
+                  disabled={currentPage === pageCount}
+                  onClick={() => setOffset(currentPage * PAGE_LIMIT)}
+                >
+                  {t("Next")}
+                </Button>
+              </nav>
+            )}
+            <span className="text-end">
               {t("Showing {{start}}–{{end}} of {{total}}", {
                 start: formatNumber(offset + 1),
                 end: formatNumber(Math.min(offset + PAGE_LIMIT, total)),
@@ -245,7 +307,7 @@ export default function Library() {
                     )}
                   </div>
                   <div className="flex items-center gap-2 text-xs text-text-3">
-                    {track.duration_ms ? <span className="font-mono">{formatDuration(track.duration_ms)}</span> : null}
+                    {track.duration_ms ? <span className="font-mono">{formatDuration(track.duration_ms / 1000)}</span> : null}
                     <Button
                       variant="ghost"
                       size="sm"
@@ -265,26 +327,6 @@ export default function Library() {
               )
             })}
           </ul>
-          {total > PAGE_LIMIT && (
-            <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={offset === 0}
-                onClick={() => setOffset(Math.max(0, offset - PAGE_LIMIT))}
-              >
-                {t("Previous")}
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={offset + PAGE_LIMIT >= total}
-                onClick={() => setOffset(offset + PAGE_LIMIT)}
-              >
-                {t("Next")}
-              </Button>
-            </div>
-          )}
         </Card>
       )}
 
