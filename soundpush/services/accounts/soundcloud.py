@@ -94,6 +94,14 @@ class SoundCloudConnector(Connector):
         self._clear_browser()
         return self.status()
 
+    def has_credentials(self) -> bool:
+        try:
+            if self.browser_active:
+                return bool(read_private(self._web_file))
+            return bool(read_private(self._token_file).get("refresh_token"))
+        except SoundCloudError:
+            return False
+
     @staticmethod
     def _web_status(profile):
         return ConnStatus("connected", profile["username"], capabilities=CAPABILITIES)

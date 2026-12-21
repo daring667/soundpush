@@ -70,6 +70,19 @@ class SpotifyConnector(Connector):
     def _isrc_app_on(self):
         return bool(self._value("SPOTIFY_ISRC_CLIENTS"))
 
+    def has_credentials(self) -> bool:
+        from ...engine import spotify_cookie
+
+        self._select_auth_flow()
+        if self.auth_kind == "token_paste":
+            if self._cookie_on() and spotify_cookie.configured():
+                return True
+            if not all(self._store.get(k) for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET")):
+                return False
+        elif not all(self._value(k) for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET")):
+            return False
+        return os.path.exists(self._token_cache())
+
     def status(self) -> ConnStatus:
         from ...engine import spotify, spotify_cookie
 

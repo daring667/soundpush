@@ -55,6 +55,11 @@ class YTMusicConnector(Connector):
         except Exception:
             return False
 
+    def has_credentials(self) -> bool:
+        if self._browser_active():
+            return True
+        return self._configured("YTMUSIC_OAUTH_CLIENT_ID", "YTMUSIC_OAUTH_CLIENT_SECRET") and os.path.exists(self._auth_file())
+
     def status(self) -> ConnStatus:
         if self._browser_active():
             if not self._browser_alive():

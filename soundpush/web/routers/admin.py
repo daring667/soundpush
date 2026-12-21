@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
-from ...services.account_profiles import PROVIDER_KEYS
+from ...services.accounts import CONNECTORS
 from ...services.users import LastAdminError, UserNotFoundError, UserStoreError
 
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
@@ -21,31 +21,36 @@ def _require_admin(request: Request) -> dict:
     return user
 
 
+def _account_has_credentials(profiles, profile) -> bool:
+    """Check the provider's own local credential presence without network calls."""
+    connector_cls = CONNECTORS.get(profile.provider)
+    if connector_cls is None:
+        return False
+    try:
+        with profiles.activate(profile.id):
+            connector = connector_cls(profiles.settings_for(profile.id))
+            return bool(connector.has_credentials())
+    except Exception:
+        return False
+
+
 def _account_summaries(ws) -> list[dict]:
     """Return only account labels/metadata and a boolean configured flag — never secrets."""
     out = []
     profiles = ws.account_profiles
     for profile in profiles.list():
-        local_store = profiles.settings_for(profile.id)
-        values = local_store.load()
-        # `load()` always merges UI defaults; only provider keys count as credentials.
-        allowed = set(PROVIDER_KEYS.get(profile.provider, ()))
-        has_values = any(
-            bool(str(v or "").strip())
-            for key, v in values.items()
-            if key in allowed
-        )
+        configured = _account_has_credentials(profiles, profile)
         visible = profile.show_in_accounts
         if visible is None:
-            visible = (not profile.is_default) or has_values
-        if not visible and not has_values:
+            visible = (not profile.is_default) or configured
+        if not visible and not configured:
             continue
         out.append({
             "id": profile.id,
             "provider": profile.provider,
             "label": profile.label,
             "is_default": profile.is_default,
-            "configured": has_values,
+            "configured": configured,
         })
     return out
 
@@ -160,13 +165,17 @@ async def update_user(user_id: str, request: Request, body: dict = Body(...)):
     unknown = set(body) - {"role", "disabled", "display_name"}
     if unknown:
         raise HTTPException(status_code=422, detail=f"Unknown field: {sorted(unknown)[0]}")
+    if "role" in body and body["role"] not in {"admin", "user"}:
+        raise HTTPException(status_code=422, detail="Role must be 'admin' or 'user'.")
+    if "disabled" in body and not isinstance(body["disabled"], bool):
+        raise HTTPException(status_code=422, detail="disabled must be a boolean.")
+    if "display_name" in body and not isinstance(body["display_name"], str):
+        raise HTTPException(status_code=422, detail="Display name must be text.")
     if user_id == admin["id"]:
-        if "disabled" in body and bool(body["disabled"]):
+        if body.get("disabled") is True:
             raise HTTPException(status_code=400, detail="You cannot disable your own account.")
         if "role" in body and body["role"] != "admin":
             raise HTTPException(status_code=400, detail="You cannot demote your own administrator role.")
-    if "disabled" in body and not isinstance(body["disabled"], bool):
-        raise HTTPException(status_code=422, detail="disabled must be a boolean.")
     try:
         updated = await run_in_threadpool(
             request.app.state.user_store.update_user,
@@ -189,6 +198,9 @@ async def update_user(user_id: str, request: Request, body: dict = Body(...)):
     elif request.app.state.workspaces._running:
         await request.app.state.workspaces.get_workspace(user_id, start=True)
 
+    updated["saved_tracks_count"] = await run_in_threadpool(
+        request.app.state.user_store.count_tracks, user_id
+    )
     return await _user_summary_stats(request.app.state.workspaces, updated)
 
 

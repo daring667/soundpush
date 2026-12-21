@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -301,11 +302,19 @@ def test_admin_user_management_and_secret_redaction(multi_app):
             headers=HEADERS,
             json={"label": "Мой Spotify"},
         ).status_code == 200
+        # Cookie-mode connection also selects the cookie backend.
+        ws = multi_app.state.workspaces._workspaces[friend["id"]]
+        ws.account_profiles.settings_for("spotify").save({"SPOTIFY_WRITE_BACKEND": "cookie"})
         assert client.post(
             "/api/library",
             headers=HEADERS,
             json={"title": "Track One", "artist": "Artist One"},
         ).status_code == 201
+        assert client.post(
+            "/api/syncs",
+            headers=HEADERS,
+            json={"name": "Friend Sync", "mode": "oneway", "source": "spotify", "providers": "spotify,yandex"},
+        ).status_code == 200
 
         client.cookies.clear()
         client.cookies.update(admin_cookies)
@@ -324,8 +333,15 @@ def test_admin_user_management_and_secret_redaction(multi_app):
         assert [a["provider"] for a in payload["accounts"]] == ["spotify"]
         assert payload["user"]["accounts_count"] == 1
         assert payload["library"]["total"] == 1
+        assert [job["name"] for job in payload["sync_jobs"]] == ["Friend Sync"]
+        assert payload["user"]["sync_jobs_count"] == 1
+        filtered = client.get(f"/api/admin/users/{friend['id']}/library?q=track")
+        assert filtered.status_code == 200 and filtered.json()["total"] == 1
+        missing = client.get(f"/api/admin/users/{friend['id']}/library?q=missing")
+        assert missing.status_code == 200 and missing.json()["total"] == 0
         admin_row = next(u for u in overview["users"] if u["id"] == admin["id"])
         assert admin_row["accounts_count"] == 0
+        assert admin_row["sync_jobs_count"] == 0
 
         # Admin cannot demote, disable, or delete themselves.
         assert client.patch(f"/api/admin/users/{admin['id']}", headers=HEADERS, json={"disabled": True}).status_code == 400
@@ -339,17 +355,97 @@ def test_admin_user_management_and_secret_redaction(multi_app):
         assert client.get("/api/library").status_code == 401
         assert _login(client, "friend").status_code == 403
 
-        # Re-enable and promote friend, then delete friend & verify workspace cleanup.
+        # Re-enable and promote friend; admin access follows the role and
+        # blocking revokes it immediately.
         client.cookies.clear()
         client.cookies.update(admin_cookies)
         assert client.patch(f"/api/admin/users/{friend['id']}", headers=HEADERS, json={"disabled": False, "role": "admin"}).status_code == 200
         client.cookies.clear()
         assert _login(client, "friend").status_code == 200
-
+        assert client.get("/api/admin/users").status_code == 200
+        friend_cookies = dict(client.cookies)
         client.cookies.clear()
         client.cookies.update(admin_cookies)
+        assert client.patch(f"/api/admin/users/{friend['id']}", headers=HEADERS, json={"disabled": True}).status_code == 200
+        client.cookies.clear()
+        client.cookies.update(friend_cookies)
+        assert client.get("/api/admin/users").status_code == 401
+        client.cookies.clear()
+        assert _login(client, "friend").status_code == 403
+        client.cookies.clear()
+        client.cookies.update(admin_cookies)
+        assert client.patch(f"/api/admin/users/{friend['id']}", headers=HEADERS, json={"disabled": False}).status_code == 200
+
+        # Deleting the user also removes their workspace files.
         friend_dir = multi_app.state.workspaces.users_root / friend["id"]
         assert friend_dir.exists()
         assert client.delete(f"/api/admin/users/{friend['id']}", headers=HEADERS).status_code == 200
         assert not friend_dir.exists()
         assert client.get(f"/api/admin/users/{friend['id']}").status_code == 404
+
+
+def test_admin_accounts_reflect_actual_credentials(multi_app):
+    with TestClient(multi_app) as client:
+        admin = _register(client, "owner").json()["user"]
+        admin_cookies = dict(client.cookies)
+        client.cookies.clear()
+        friend = _register(client, "friend").json()["user"]
+        assert client.get("/api/library").status_code == 200
+        ws = multi_app.state.workspaces._workspaces[friend["id"]]
+
+        # Yandex account with a saved token counts as connected.
+        yandex_token = "yandex-test-token-value"
+        ws.account_profiles.settings_for("yandex").save({"YANDEX_OAUTH_TOKEN": yandex_token})
+
+        # YouTube Music app credentials alone are not an authorized account.
+        assert client.post(
+            "/api/accounts/ytmusic/config",
+            headers=HEADERS,
+            json={"YTMUSIC_OAUTH_CLIENT_ID": "client-id", "YTMUSIC_OAUTH_CLIENT_SECRET": "client-secret-value"},
+        ).status_code == 200
+
+        # SoundCloud signs in by writing its token file, without settings values.
+        soundcloud_dir = ws.account_profiles.profile_dir("profile_default_soundcloud")
+        soundcloud_dir.mkdir(parents=True, exist_ok=True)
+        (soundcloud_dir / "soundcloud_oauth.json").write_text(
+            json.dumps({"refresh_token": "soundcloud-refresh-value", "access_token": "access"}),
+            encoding="utf-8",
+        )
+
+        # A custom profile that was added but not connected is listed as empty.
+        added = client.post("/api/accounts", headers=HEADERS, json={"provider": "ytmusic"})
+        assert added.status_code == 200
+        added_id = added.json()["id"]
+        assert client.post(
+            "/api/library", headers=HEADERS, json={"title": "Track", "artist": "Artist"}
+        ).status_code == 201
+
+        client.cookies.clear()
+        client.cookies.update(admin_cookies)
+        detail = client.get(f"/api/admin/users/{friend['id']}")
+        assert detail.status_code == 200
+        for secret in (yandex_token, "soundcloud-refresh-value", "client-secret-value"):
+            assert secret not in detail.text
+        payload = detail.json()
+        summary = {a["id"]: (a["provider"], a["configured"]) for a in payload["accounts"]}
+        assert summary["profile_default_yandex"] == ("yandex", True)
+        assert summary["profile_default_soundcloud"] == ("soundcloud", True)
+        assert "profile_default_ytmusic" not in summary
+        assert summary[added_id] == ("ytmusic", False)
+        assert payload["user"]["accounts_count"] == 3
+        overview = client.get("/api/admin/users").json()
+        row = next(u for u in overview["users"] if u["id"] == friend["id"])
+        assert row["accounts_count"] == 3
+
+        # Invalid payloads are rejected before admin self/last-admin checks.
+        assert client.patch(f"/api/admin/users/{friend['id']}", headers=HEADERS, json={"role": "root"}).status_code == 422
+        assert client.patch(f"/api/admin/users/{friend['id']}", headers=HEADERS, json={"disabled": "yes"}).status_code == 422
+        assert client.patch(f"/api/admin/users/{friend['id']}", headers=HEADERS, json={"display_name": 5}).status_code == 422
+        assert client.patch(f"/api/admin/users/{friend['id']}", headers=HEADERS, json={"display_name": None}).status_code == 422
+        patched = client.patch(
+            f"/api/admin/users/{friend['id']}", headers=HEADERS, json={"display_name": "  Friend  Name "}
+        )
+        assert patched.status_code == 200
+        assert patched.json()["display_name"] == "Friend Name"
+        assert patched.json()["saved_tracks_count"] == 1
+        assert client.patch(f"/api/admin/users/{friend['id']}", json={"disabled": True}).status_code == 403

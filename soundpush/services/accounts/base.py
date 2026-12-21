@@ -116,3 +116,13 @@ class Connector:
 
     def _configured(self, *keys) -> bool:
         return all(self._store.get(k) for k in keys)
+
+    def has_credentials(self) -> bool:
+        """Whether saved account credentials exist, checked locally without
+        network calls. Connectors that keep credentials in files or only after
+        an OAuth grant override this; the fallback treats populated config
+        fields as the account's credentials."""
+        return any(
+            bool(str(self._store.get(field.key) or "").strip())
+            for field in self.config_fields
+        )

@@ -71,6 +71,9 @@ class YandexConnector(Connector):
     def _stored_token(self):
         return self._store.get("YANDEX_OAUTH_TOKEN")
 
+    def has_credentials(self) -> bool:
+        return bool(self._stored_token())
+
     # -- status ---------------------------------------------------------------
 
     def status(self) -> ConnStatus:
