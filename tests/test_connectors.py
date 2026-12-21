@@ -271,6 +271,36 @@ def test_ytmusic_begin_device_surfaces_code(tmp_path, monkeypatch):
     assert dc.device_code == "dev123"
 
 
+def test_ytmusic_device_poll_reports_terminal_google_errors(tmp_path, monkeypatch):
+    c = _conn("ytmusic", tmp_path)
+    dc = DeviceCode("ABCD-1234", "https://google.com/device", "dev123", interval=5)
+    responses = iter([
+        {"error": "authorization_pending"},
+        {"error": "access_denied"},
+        {"error": "expired_token"},
+    ])
+
+    class FakeCreds:
+        def token_from_code(self, code):
+            assert code == "dev123"
+            return next(responses)
+
+    monkeypatch.setattr(c, "_creds", lambda: FakeCreds())
+
+    pending = c.poll_device(dc)
+    assert pending.state == "unconfigured"
+    assert "authorization_pending" in pending.detail
+
+    denied = c.poll_device(dc)
+    assert denied.state == "error"
+    assert "access_denied" in denied.detail
+    assert "Test users" in denied.detail
+
+    expired = c.poll_device(dc)
+    assert expired.state == "error"
+    assert "expired_token" in expired.detail
+
+
 def test_ytmusic_enable_disable_browser_mode(tmp_path, monkeypatch):
     # Pasting music.youtube.com headers writes a browser-auth file, validates the
     # cookies, and flips on the no-quota (youtubei) mode; disable reverts.

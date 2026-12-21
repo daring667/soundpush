@@ -423,6 +423,10 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
           setShowSuccess(true)
           return
         }
+        if (res.state === 'error' || res.state === 'expired') {
+          setError(res.detail || t("Unexpected response from the server."))
+          return
+        }
         timer = window.setTimeout(() => void poll(), info.interval * 1000)
       } catch (err) {
         if (!cancelled) setError(errorMessage(err))

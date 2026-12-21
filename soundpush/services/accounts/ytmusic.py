@@ -141,7 +141,15 @@ class YTMusicConnector(Connector):
         # even though auth later succeeds. Treat a non-token response as "keep waiting".
         if not isinstance(raw, dict) or "access_token" not in raw:
             detail = raw.get("error", "pending") if isinstance(raw, dict) else "pending"
-            return ConnStatus("unconfigured", f"waiting for authorization ({detail})")
+            if detail in {"authorization_pending", "slow_down"}:
+                return ConnStatus("unconfigured", f"waiting for authorization ({detail})")
+            if detail == "access_denied":
+                return ConnStatus(
+                    "error",
+                    "Google denied access (access_denied). If the OAuth app is in Testing mode, "
+                    "add this Google account under Test users on the OAuth consent screen, then try again.",
+                )
+            return ConnStatus("error", f"YouTube Music authorization failed ({detail})")
         params = set(inspect.signature(RefreshingToken.__init__).parameters) - {"self", "credentials", "_local_cache"}
         token = RefreshingToken(credentials=creds, **{k: v for k, v in raw.items() if k in params})
         path = self._auth_file()
