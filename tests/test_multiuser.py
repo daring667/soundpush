@@ -320,7 +320,12 @@ def test_admin_user_management_and_secret_redaction(multi_app):
         payload = detail.json()
         assert payload["user"]["saved_tracks_count"] == 1
         assert any(a["label"] == "Мой Spotify" and a["configured"] is True for a in payload["accounts"])
+        # Unconfigured providers (including default profiles) must not appear in admin.
+        assert [a["provider"] for a in payload["accounts"]] == ["spotify"]
+        assert payload["user"]["accounts_count"] == 1
         assert payload["library"]["total"] == 1
+        admin_row = next(u for u in overview["users"] if u["id"] == admin["id"])
+        assert admin_row["accounts_count"] == 0
 
         # Admin cannot demote, disable, or delete themselves.
         assert client.patch(f"/api/admin/users/{admin['id']}", headers=HEADERS, json={"disabled": True}).status_code == 400

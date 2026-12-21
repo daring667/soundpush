@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
+from ...services.account_profiles import PROVIDER_KEYS
 from ...services.users import LastAdminError, UserNotFoundError, UserStoreError
 
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
@@ -27,7 +28,13 @@ def _account_summaries(ws) -> list[dict]:
     for profile in profiles.list():
         local_store = profiles.settings_for(profile.id)
         values = local_store.load()
-        has_values = any(bool(str(v or "").strip()) for v in values.values())
+        # `load()` always merges UI defaults; only provider keys count as credentials.
+        allowed = set(PROVIDER_KEYS.get(profile.provider, ()))
+        has_values = any(
+            bool(str(v or "").strip())
+            for key, v in values.items()
+            if key in allowed
+        )
         visible = profile.show_in_accounts
         if visible is None:
             visible = (not profile.is_default) or has_values
