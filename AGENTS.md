@@ -1,47 +1,98 @@
 # AGENTS.md — SoundPush
 
-Репозиторий: `soundpush/` (Python-пакет и корень репозитория; origin = `daring667/soundpush`).
-Это самостоятельный проект **SoundPush** (MIT) с адаптером **Яндекс Музыки** и **русской локалью** по плану
-`../docs/PLAN_SOUNDPUSH_YANDEX.md` (этапы Y1–Y7). Продуктовый контекст — в `../SOUNDPUSH_BUILD_PROMPT.md`
-и `../docs/PLAN_REVIEW.md` (не тащить оттуда Celery/SSE/PostgreSQL — см. план §6, §9).
+Репозиторий: `soundpush/` (корень git-репозитория; origin = `daring667/soundpush`, ветка `main`).
+**SoundPush** — самостоятельный проект (MIT): многопользовательский сайт для друзей с личной
+библиотекой сохранённых треков, подключением музыкальных сервисов, синхронизацией плейлистов и
+переносами. Рабочее пространство и деплой описаны в `../AGENTS.md`.
+
+Продуктовый контекст и стоп-правила — в `../SOUNDPUSH_BUILD_PROMPT.md` и `../docs/PLAN_REVIEW.md`,
+план интеграции Яндекса — `../docs/PLAN_SOUNDPUSH_YANDEX.md`. Архитектуру Celery/SSE/PostgreSQL
+из этих документов не тащить: фактическая архитектура ниже и в `docs/DECISIONS.md` (ADR-001, ADR-002).
 
 ## Карта репозитория
 
 ```text
-soundpush/                    Python-пакет (корень репозитория — тоже soundpush/)
-  engine/                      Ядро синхронизации/переносов
-    targets/                   Адаптеры провайдеров (MirrorTarget), в т.ч. yandex.py, ytmusic.py, spotify_target.py
-    matching.py                Нормализация и скоринг треков (романизация anyascii)
-    resolve_cache.py           Кэш сопоставлений
-    runner.py                  Прогон синхронизации
-    archive.py, download*, ... архивы, скачивание для Jellyfin, прочее
+soundpush/                        Python-пакет (корень репозитория — тоже soundpush/)
+  engine/                         Ядро синхронизации/переносов
+    targets/                      MirrorTarget-адаптеры (spotify_target.py, yandex.py, ytmusic.py, soundcloud.py и legacy)
+    matching.py                   Нормализация и скоринг треков (романизация anyascii)
+    resolve_cache.py, runner.py   Кэш сопоставлений и прогон синхронизации
+    spotify_cookie.py             Cookie-сессия Spotify (sp_dc / web-player) и `configured()`
+    archive.py, download*, ...    Архивы, скачивание для Jellyfin и пр.
   services/
-    accounts/                  Коннекторы авторизации (Connector), в т.ч. yandex.py, ytmusic.py, spotify.py
-    account_profiles.py        Реестр профилей провайдеров (PROVIDER_KEYS, _FILE_DEFAULTS, _provider_label)
-    settings.py, playlists.py, transfers.py, sync_service.py, resolve_cache.py, ...
+    accounts/                     Connector'ы (base.py, spotify.py, yandex.py, ytmusic.py, soundcloud.py + legacy)
+    account_profiles.py           AccountProfileStore: профили, PROVIDER_KEYS, _FILE_DEFAULTS, activate(), environment()
+    users.py                      UserStore: SQLite users/sessions/saved_tracks, scrypt, сессии, LastAdminError
+    settings.py                   SettingsStore: settings.json/app.env, DEFAULT_SETTINGS, _ENV_LOCK
+    private_files.py              owner_only() — приватные файлы/каталоги 0600/0700
+    playlists.py, transfers.py, syncs.py, sync_service.py, resolve_cache.py, imports.py, activity_history.py, ...
   web/
-    routers/                   FastAPI-роутеры (/api/...)
-    profile_auth.py            Owner sign-in (username + scrypt-хеш, cookie-сессия)
-    security.py, audit.py, ...
-frontend/                      React 19 + Vite 8 + TypeScript 6 + Tailwind 4 + i18next, SWR
-  src/pages/                   Accounts, Playlists, Transfers, Sync, Settings, ...
-  src/components/              UI-компоненты (включая ServiceLogo, AccountCard)
-  src/lib/constants.ts         SERVICE_STYLES, serviceLogoId и пр.
-  src/lib/likedTracks.ts       Контракт «любимых треков»
-  src/i18n/locales/*.json      Каталоги переводов (en + 14 других локалей + ru.json)
-  scripts/check-i18n.mjs, check-readmes.mjs, extract-i18n.mjs
-  e2e/                         Playwright-сценарии с моками (без реальных аккаунтов)
-tests/                         pytest-сьют (fakes, fixture-транспорты, без живых аккаунтов)
-docs/                          Документация и гайды
-  adding-a-provider.md         Главный чек-лист добавления провайдера (6 точек)
-  providers/yandex-music.md    Разведка API Яндекса (обновлять по фактам)
-  plans/, i18n/, design/       Планы и локализованные README
-scripts/live_confidence.py     Живые проверки провайдеров (запускаются вручную, не в CI)
-promo/, site/                  Маркетинговый сайт/промо — обычно вне задачи
+    __init__.py                   create_app(): multiuser-ветка и legacy single-owner ветка
+    workspaces.py                 UserWorkspace, WorkspaceManager, WorkspaceProxy, ContextVar текущего workspace
+    user_auth.py                  /api/auth/*: register/login/logout/session, cookie soundpush_session, rate-limit
+    profile_auth.py               Legacy single-owner auth (не multiuser) и общие константы COOKIE/лимитов
+    security.py                   RequestSecurity: Host/Origin/CSP/CSRF-заголовок/размер тела/привязка workspace
+    routers/
+      admin.py                    /api/admin/*: пользователи, статистика, детали, библиотека, PATCH/DELETE
+      library.py                  /api/library*: личная библиотека, импорт/экспорт
+      accounts.py                 /api/accounts*: профили, подключения, статусы, видимость
+      settings.py, sync.py, syncs.py, events.py, playlists.py, imports.py, transfers.py, ...
+frontend/                         React 19 + Vite 8 + TypeScript 6 + Tailwind 4 + i18next + SWR
+  src/pages/                      Dashboard, Accounts, Library, Sync, Playlists, Transfers, Settings, Admin, ...
+  src/components/                 UI-компоненты, dashboard/*, layout/ProfileShell.tsx, layout/Sidebar.tsx
+  src/lib/constants.ts            SERVICE_STYLES, serviceLogoId; только 4 сервиса в UI
+  src/i18n/locales/*.json         16 локалей: en + ar tr es zh fr pt de ja hi bn id ko it vi ru
+  scripts/                        extract-i18n.mjs, check-i18n.mjs, check-readmes.mjs
+  e2e/                            Playwright-сценарии с моками (без реальных аккаунтов)
+tests/                            pytest-сьют (fakes/fixtures, без живых аккаунтов)
+  test_multiuser.py               auth, изоляция workspace, библиотека, админка, 4 сервиса
+  test_release_notes.py           интеграционные тесты генератора релизных заметок на временных git-репо
+docs/
+  DECISIONS.md                    ADR-001 (мультиюзер) и ADR-002 (четыре сервиса)
+  providers/yandex-music.md       Проверенные факты об API Яндекса
+  adding-a-provider.md, i18n/, plans/, design/, releases.md, ...
+.github/
+  workflows/ci.yml                test + frontend (lint/i18n/unit/build/e2e) + release на push в main
+  workflows/docker-publish.yml    сборка/публикация образа в GHCR
+  workflows/pages.yml             публикация статической витрины site/ на GitHub Pages
+  release_notes.py                версия/теги/заметки релиза по first-parent истории main
+  release-notes/*.md              курируемые фрагменты заметок (подхватываются при добавлении в коммит)
+  publish-release.sh              аттестация архива и публикация GitHub Release
+scripts/                          build/install/live_confidence.py (живые проверки — вручную)
+promo/, site/                     Маркетинговая статическая витрина (не сам web-интерфейс приложения)
 ```
 
-**Важно про пути:** сам репозиторий лежит в `../soundpush/` относительно этого файла (или `soundpush/` от корня
-рабочего пространства), а внутри него Python-пакет `soundpush/` и `frontend/`.
+**Пути:** репозиторий лежит в `soundpush/` относительно `../AGENTS.md`; внутри него Python-пакет
+`soundpush/` и `frontend/`. Локальные каталоги `engine/`, `services/` в корне репо и файлы
+`data/`, `soundpush/data/`, `sound_cache.db`/`song_cache.db`, `.venv/`, `node_modules/`, `dist/`
+не коммитить.
+
+## Команды
+
+Бэкенд (Python ≥3.13; локально `.venv` с Python 3.14, в CI — `uv`):
+
+```bash
+uv sync                                                     # установка зависимостей
+uv run pytest                                               # весь сьют (в CI)
+.venv/bin/python -m pytest tests/ -q                        # локальный полный прогон (~40 с)
+.venv/bin/python -m pytest tests/test_multiuser.py -q       # мультиюзер/админка
+.venv/bin/python -m pytest tests/test_release_notes.py -q   # релизный генератор
+```
+
+Фронтенд (pnpm, Node 22 в CI; локально подходит свежий Node):
+
+```bash
+pnpm -C frontend lint          # oxlint
+pnpm -C frontend i18n:check    # check-i18n.mjs + check-readmes.mjs
+pnpm -C frontend test:unit     # node --test (23 теста)
+pnpm -C frontend build         # tsc -b && vite build
+pnpm -C frontend i18n:extract  # пересобрать en.json из исходников (и Python Field/SERVICE_BLURBS)
+pnpm -C frontend test:e2e      # Playwright с моками; требует build и браузеров
+pnpm -C frontend exec playwright install chromium
+```
+
+Запуск приложения: `SOUNDPUSH_MULTIUSER=1` + `uvicorn soundpush.web:app` или Docker Compose
+(см. `README.md`). Живые проверки провайдеров — только `scripts/live_confidence.py` вручную.
 
 ## Термины (из `CONTEXT.md`)
 
@@ -51,88 +102,187 @@ promo/, site/                  Маркетинговый сайт/промо �
 - **Authority baseline** — последний доверенный снимок состава для различения добавлений/удалений.
   Не использовать слова «two-way mode», «master», «primary provider» в UI и документации.
 
-## Команды
+## Мультипользовательский режим (актуальная архитектура)
 
-Бэкенд (Python ≥3.13, в репо есть `.venv` с Python 3.14; в CI — `uv`):
+- Включается `SOUNDPUSH_MULTIUSER=1` (или `create_app(multiuser=True)`). При выключенном флаге
+  сохраняется legacy single-owner режим (`ProfileAuth`); legacy 26 провайдеров внутренне остаются
+  для старых тестов и установок, но в мультиюзере UI/API предлагает **только 4 сервиса**:
+  `spotify`, `yandex`, `ytmusic`, `soundcloud` (`soundpush/providers.py: SUPPORTED_PROVIDERS`).
+- **Пользователи и сессии** (`services/users.py`):
+  - SQLite `users.db` в `data/` (WAL): таблицы `users`, `sessions`, `saved_tracks`.
+  - Пароли — `scrypt` со случайной солью; токен сессии отдаётся в cookie `soundpush_session`
+    (`HttpOnly`, `SameSite=Lax`, `Secure` при https), в БД хранится только SHA-256 хэш токена.
+  - TTL сессии 30 дней, максимум 32 активные сессии на пользователя; scrypt выполняется в threadpool.
+  - Первый зарегистрированный пользователь получает роль `admin` в той же `BEGIN IMMEDIATE`
+    транзакции (гонка «первый = админ» закрыта), остальные — `user`.
+  - `update_user()`/`delete_user()` защищают последнего активного администратора (`LastAdminError`),
+    при блокировке удаляют все сессии; `get_session_user()` не пускает disabled-пользователей.
+  - Rate-limit в `UserAuth` (login 8/60с, register 10/300с, ограничение параллельных scrypt).
+  - **WAL включается отдельным соединением до `BEGIN IMMEDIATE`** в `_init_schema()`: старый
+    SQLite в production (Python 3.13) не даёт менять `journal_mode` внутри транзакции.
+- **Изоляция** (`web/workspaces.py`):
+  - У каждого пользователя свой `UserWorkspace` в `data/users/<user_id>/` (права 0700):
+    `SettingsStore`, `AccountProfileStore`, `FolderBrowser`, `EventBus`, `ActivityHistory`,
+    `SyncStore`, `SyncService`, `LinkStore`, `TransferService`, `ResolveCacheStore`,
+    `PlaylistBackupService`, `ImportService`, `ConnectionAttempts`.
+  - `RequestSecurity` после аутентификации кладёт `user` в scope и открывает workspace;
+    `app.state.<service>` в мультиюзере — `WorkspaceProxy` поверх ContextVar `_current_workspace`.
+  - Движок сериализуется глобальным `engine_lock`; `AccountProfileStore.activate()` под `_ENV_LOCK`
+    временно выставляет env одного профиля и сбрасывает `spotify_cookie` при смене профиля.
+  - Фоновые планировщики пользователя стартуют внутри его workspace-контекста; при блокировке
+    workspace останавливается (`shutdown`), при удалении — останавливается и каталог удаляется.
+- **Личная библиотека** (`routers/library.py`, `UserStore`):
+  - `saved_tracks` с дедупликацией (`provider:track_id`, иначе `isrc`, иначе `title|artist`),
+    провайдер только из 4 поддерживаемых или `manual`; поиск `q` через SQLite-функцию `CF`
+    (casefold), фильтр `provider`, пагинация.
+  - API: `GET/POST /api/library`, `PATCH/DELETE /api/library/{id}`,
+    `POST /api/library/import-playlist`, `POST /api/library/export` (импорт/экспорт через сервисы).
+- **Аккаунты и профили** (`routers/accounts.py`, `services/account_profiles.py`, `services/accounts/`):
+  - Профили провайдеров (`profiles.json` + `data/profiles/<profile_id>/`) с собственными файлами
+    токенов/кэшей (`_FILE_DEFAULTS`); `create()` материализует пути в локальные настройки профиля.
+  - `AccountProfileStore(providers=SUPPORTED_PROVIDERS)` в мультиюзере; legacy single-owner
+    использует все провайдеры.
+  - `Connector.has_credentials()` — локальная проверка наличия реальных учётных данных **без сети**;
+    реализована в `base.py` (fallback), `spotify.py` (cookie/OAuth/token cache),
+    `yandex.py` (токен), `ytmusic.py` (OAuth-токен или браузерная сессия), `soundcloud.py`
+    (refresh-токен или браузерная сессия). Используется админкой для флага `configured`.
+  - Видимость в списке аккаунтов: `show_in_accounts` (`None` — по умолчанию legacy-правило
+    `accounts.py`; custom-профиль виден; default скрыт, если не настроен). При disconnect default
+    профиль сохраняет видимость как «Empty» для переподключения.
+- **Админка** (`web/routers/admin.py`, `frontend/src/pages/Admin.tsx`, только роль `admin`):
+  - `GET /api/admin/users` — сводка (total/active/disabled/admins/сохранённые треки) и
+    пользователи с `saved_tracks_count`, `accounts_count`, `sync_jobs_count`, `links_count`,
+    `transfers_count`; `GET /api/admin/users/{id}` — детали без секретов (аккаунты, sync jobs,
+    последние переносы, первые 50 треков); `GET /api/admin/users/{id}/library` — поиск/фильтр/пагинация.
+  - `PATCH /api/admin/users/{id}` — только поля `role` (`admin`/`user`), `disabled` (bool),
+    `display_name` (строка; не-null проверяется до self/last-admin проверок). Нельзя заблокировать
+    или разжаловать себя (400), последнего активного админа (409), неизвестные поля/типы — 422.
+    Ответ — полный `AdminUserSummary` с `saved_tracks_count`. При блокировке сессии удаляются и
+    workspace останавливается; при разблокировке при запущенном менеджере workspace стартует снова.
+  - `DELETE /api/admin/users/{id}` — нельзя удалить себя (400); удаляет запись каскадом (sessions,
+    saved_tracks) и удаляет workspace-каталог.
+  - `_account_summaries()`: `configured` определяется **только** через `Connector.has_credentials()`
+    под `profiles.activate()`, не через `SettingsStore.load()` (он подмешивает `DEFAULT_SETTINGS`)
+    и не по сырым `PROVIDER_KEYS` (там есть пути `_FILE_DEFAULTS` и несекретные режимы). Секреты в
+    ответы не попадают. Кастомные добавленные, но не подключённые профили показываются как
+    `configured: false` («Empty»), несохранённые default-профили — скрыты.
+  - На мультиюзер-API действуют `RequestSecurity`: без сессии 401, без заголовка
+    `X-SoundPush-Request: 1` для мутаций 403, неверный Origin — 403.
+- **Безопасность** (`web/security.py`):
+  - Проверка единственного `Host` по allow-list (`localhost`, hostname, `SOUNDPUSH_ALLOWED_HOSTS`,
+    host из `SOUNDPUSH_PUBLIC_URL`, приватные/loopback IP); ошибка 400 с подсказкой.
+  - Мутации требуют `X-SoundPush-Request: 1` и разрешённый `Origin`; проверка `Sec-Fetch-Site`;
+    лимит тела 10 MiB (auth — маленький); CSP/`nosniff`/`DENY`/`no-referrer`; для private/auth
+    ответов `Cache-Control: no-store`.
+  - Публичные auth-маршруты в мультиюзере: `GET /api/auth/session`,
+    `POST /api/auth/login|logout|register`.
+  - UI-кэш браузера отключается при включённой авторизации (`disableBrowserDataCache`).
 
-```bash
-uv sync                                   # установка зависимостей
-uv run pytest                             # весь сьют (в CI: uv run pytest)
-.venv/bin/python -m pytest tests/ -q      # локальный запуск
-.venv/bin/python -m pytest tests/test_connectors.py -q   # точечно
-```
+## Провайдеры и коннекторы
 
-Фронтенд (pnpm, Node 22 в CI; локально подходит свежий Node):
-
-```bash
-pnpm -C frontend lint          # oxlint
-pnpm -C frontend build         # tsc -b && vite build (typecheck + бандл)
-pnpm -C frontend test:unit     # node --test
-pnpm -C frontend i18n:check    # check-i18n.mjs + check-readmes.mjs
-pnpm -C frontend i18n:extract  # пересобрать en-каталог из исходников
-pnpm -C frontend test:e2e      # Playwright, моки; требует сборки/браузеров
-pnpm -C frontend exec playwright install chromium   # если браузеров нет
-```
-
-Запуск приложения и живые проверки: `docker compose up` / `uvicorn` (см. `README.md`), `scripts/live_confidence.py`
-(только вручную, с реальными аккаунтами; в CI не запускается).
-
-## Архитектурные правила
-
-- Ядро (`mirror_pair`, `reconcile`, `browse`, `transfer`, `runner`, роутеры) — провайдер-агностично. Поведение
-  провайдера описывается его `MirrorTarget` и `Connector`, а не `if provider == ...` в ядре.
-- Провайдер подключается через **6 точек** (детали — `docs/adding-a-provider.md`):
-  1. `soundpush/engine/targets/<svc>.py` — `MirrorTarget` (+ resolve-cache path, native favorite hooks при необходимости);
-  2. `soundpush/engine/targets/__init__.py` — `_REGISTRY`, `_CLASSES`, `_SOURCE_ORDER` (ISRC-богатые — первыми);
-  3. `soundpush/services/accounts/<svc>.py` — `Connector` (`oauth_redirect` | `oauth_device` | `token_paste` | `api_key`);
-  4. `soundpush/services/accounts/__init__.py` — `CONNECTORS`;
-  5. `soundpush/services/account_profiles.py` — `PROVIDER_KEYS`, `_FILE_DEFAULTS`, `_provider_label` (без этого провайдер невидим в UI);
-  6. брендинг фронта: `frontend/src/lib/constants.ts`, `ServiceLogo`, `AccountCard` (`SERVICE_BLURBS`), `Accounts.tsx` (`PROVIDERS`), `likedTracks.ts`, CSS-переменные.
-- Чтение/запись плейлистов — постранично/по одному треку там, где это нужно для сохранения порядка (см. комментарии в `base.py`, `spotify_target.py`).
-- Секреты хранятся в owner-private `SettingsStore` (`0600`), не логируются и не возвращаются в API.
-- Тесты не должны ходить в реальные сервисы: используйте fakes/fixtures; живые проверки — только `scripts/live_confidence.py`.
-- При добавлении провайдера следите за реестрами и тестами-паритетами: `tests/test_targets_accessors.py`,
-  `tests/test_connectors.py`, `tests/test_shared_resolve_cache.py`, `tests/test_track_references.py`,
-  `tests/test_favorite_tracks.py`, `tests/test_playlist_pages.py`.
-
-## Яндекс Музыка — текущее состояние
-
-- План: `../docs/PLAN_SOUNDPUSH_YANDEX.md` (этапы Y0–Y7). Факты об API: `docs/providers/yandex-music.md`.
-- Файлы: `soundpush/engine/targets/yandex.py`, `soundpush/services/accounts/yandex.py`, `tests/test_yandex.py`,
-  регистрации в `targets/__init__.py`, `accounts/__init__.py`, `account_profiles.py`, фронтовые `constants.ts`,
-  `likedTracks.ts`, `Accounts.tsx`, `ServiceLogo.tsx`, `types.ts`, `api.ts`, `languages.ts`, `ru.json`.
-- Авторизация: `auth_kind = "oauth_device"` (device flow через `yandex-music`), запасной путь — вставка токена
-  `YANDEX_OAUTH_TOKEN`; пароль у пользователя не спрашивать.
-- Идентификатор трека для записи: `track_id:album_id` (см. `yandex.py`); плейлисты — по `kind` (+ `user_id`).
-- Запись в плейлист требует актуальной `revision`: при конфликте — перечитать плейлист и повторить.
-  `replay_chronology = None` (исторические даты не выставляются).
-- ISRC у Яндекса может отсутствовать/быть неполным — матчинг опирается на `track_key` + `anyascii`-романизацию
-  по образцу `ytmusic.py`. Перед использованием `native_isrc_map()` проверь наличие ISRC на реальных данных.
-- Русская локаль: `frontend/src/i18n/locales/ru.json`; `ru` добавлен в `languages.ts`.
-- Изменения в общих файлах держи минимальными (1–3 строки), чтобы не конфликтовать с будущими обновлениями
-  (план §8). Не трогай `engine/matching.py`, `runner.py`, `base.py` без необходимости; калибруй `resolve()` своего адаптера.
+- В мультиюзере пользователю доступны только `spotify`, `yandex`, `ytmusic`, `soundcloud`
+  (ADR-002). Регистрация нового провайдера в legacy-слое — через 6 точек
+  (`docs/adding-a-provider.md`): target, `targets/__init__.py`, connector, `CONNECTORS`,
+  `account_profiles.py` (`PROVIDER_KEYS`, `_FILE_DEFAULTS`, метка), брендинг фронта.
+  Для добавления сервиса в мультиюзер дополнительно нужны его `has_credentials()`,
+  переводы и проверка в `tests/test_multiuser.py`/`tests/test_connectors.py`.
+- Секреты хранятся в owner-private `SettingsStore` (`0600`), не логируются и не возвращаются API;
+  в админке — только метаданные аккаунтов и булев `configured`.
+- Чтение/запись плейлистов — постранично/по одному треку там, где важен порядок (`base.py`,
+  `spotify_target.py`). Тесты не ходят в реальные сервисы: только fakes/fixtures.
+- **Яндекс Музыка**:
+  - Авторизация: `auth_kind = "oauth_device"` (device flow `yandex-music`) + fallback-вставка
+    `YANDEX_OAUTH_TOKEN`; пароль у пользователя не спрашивать.
+  - ID трека для записи: `track_id:album_id`; плейлисты по `kind` (+ `user_id`).
+  - Запись требует актуальной `revision`; при конфликте перечитать плейлист и повторить.
+    `replay_chronology = None`.
+  - ISRC может отсутствовать — матчинг через `track_key` + `anyascii`-романизацию по образцу
+    `ytmusic.py`; перед `native_isrc_map()` проверять наличие ISRC на реальных данных.
+  - Факты об API — в `docs/providers/yandex-music.md` (обновлять по проверенным данным,
+    непроверенное помечать `TODO(verify)`).
+- **Spotify** — cookie-режим (`sp_dc`, `SPOTIFY_WRITE_BACKEND=cookie`) и legacy OAuth
+  (`SPOTIFY_AUTH_MODE=oauth`, token cache). Cookie-режим включает `spotify_cookie.configured()`.
+- **YouTube Music** — OAuth device flow (`YTMUSIC_OAUTH_CLIENT_ID/SECRET` + файл токена) или
+  браузерные cookies (`YTMUSIC_PREFER_BROWSER`, `YTMUSIC_BROWSER_AUTH`).
+- **SoundCloud** — OAuth redirect (токен в `soundcloud_oauth.json`) или браузерная сессия
+  (`SOUNDCLOUD_PREFER_BROWSER`, `SOUNDCLOUD_WEB_SESSION_FILE`); app credentials из env сервера.
+- Изменения в общих файлах engine держать минимальными; не трогать `engine/matching.py`,
+  `runner.py`, `base.py` без необходимости.
 
 ## Правила фронтенда и i18n
 
-- Все строки UI — через i18next-ключи; новые подписи `Field(...)` и `SERVICE_BLURBS` экстрактор `i18n:extract`
-  берёт из Python-коннекторов. После новых строк прогони `pnpm -C frontend i18n:extract` и добавь переводы
-  во **все** локали (`en` + 15 остальных, включая `ru`), иначе `i18n:check` упадёт.
-- `check-readmes.mjs` сверяет `README.md` с 14 локализованными копиями (`docs/i18n/README.*.md`) и резолвит
-  локальные ссылки. Не правь `README.md` без синхронного обновления всех копий; ссылки — только на пути из `git ls-files`.
-- После изменений фронта: `pnpm -C frontend lint`, `i18n:check`, `build`; для e2e — `test:e2e`.
+- Все строки UI — через i18next-ключи. Новые подписи `Field(...)` из Python-коннекторов и
+  `SERVICE_BLURBS` подхватывает `pnpm -C frontend i18n:extract` (обновляет только `en.json`).
+- После удаления/добавления строк: `i18n:extract`, затем синхронно обновить **все 16 локалей**
+  (`en` + 15 остальных, включая `ru`); `i18n:check` падает и на отсутствующих, и на устаревших
+  ключах в любой локали, а также на непереведённых JSX-строках.
+- `check-readmes.mjs` сверяет `README.md` с 14 локализованными копиями
+  (`docs/i18n/README.*.md`) и локальные ссылки; не правь `README.md` без синхронизации копий.
+- После изменений фронта: `lint`, `i18n:check`, `test:unit`, `build`; при изменении UI-сценариев
+  обновлять соответствующие `frontend/e2e/*.cjs`.
+- Кнопки «What's new» на главной странице больше нет: компонент `WhatsNew.tsx` и его ключи
+  удалены (не возвращать старый список сервисов из апстрима). В мультиюзере в UI только 4 сервиса.
 
-## Состояние проверок (2026-12-20)
+## CI, релизы и публикация
 
-Зелёные: `.venv/bin/python -m pytest tests/ -q` — 2597 passed, 1 skipped;
-`pnpm -C frontend lint`, `pnpm -C frontend i18n:check`, `pnpm -C frontend build`.
+- `ci.yml`: на push в `main` и PR — `test` (uv + pytest), `frontend` (issue-triage test, lint,
+  i18n:check, test:unit, build, Playwright e2e) и `release` (только push в `main` в
+  `daring667/soundpush`, после успешных `test` и `frontend`). Concurrency отменяет старые прогоны.
+- `release`-job:
+  - База — последний опубликованный тег `vX.Y.Z` перед коммитом, иначе `github.event.before`;
+    `release_notes.py --check-since BASE` возвращает `false`, если изменения не затронули
+    `RELEASE_PATHS` (пакет, Docker/install, frontend, deploy и т.п.) — тогда релиз пропускается.
+  - `release_notes.py` считает версию по first-parent истории от коммита, добавившего скрипт:
+    `feat` → minor, `feat!`/`Release-As: major` → major, иначе patch. Заметки берутся из
+    `.github/release-notes/*.md`, добавленных после предыдущего релиза, иначе — из сообщений коммитов.
+  - **Важно:** история этого репозитория начинается с root-коммита `3a6c623`, в котором уже есть
+    `release_notes.py` (до этого коммита нет). `previous_release()` при отсутствии тегов и родителя
+    возвращает пустую базу; для неё используются `git log --root` и все текущие файлы
+    `.github/release-notes/*.md` (исправлено в `6cdd4e0`, покрыто `tests/test_release_notes.py`).
+  - Архив `git archive`, provenance через `actions/attest`, `publish-release.sh` создаёт
+    GitHub Release с тегом `vX.Y.Z`, ассетами `.tar.gz` и `.sigstore.json`. Не переписывать
+    опубликованный тег. Изменения только в `.github/`/tests релиз не публикуют.
+- `docker-publish.yml` публикует образ в `ghcr.io/daring667/soundpush` (latest, semver, sha).
+- `pages.yml` публикует статическую витрину `site/` на `https://daring667.github.io/soundpush/`.
+  Витрина — не сам app-интерфейс; её обновление (кнопка на Funnel-URL и список 4 сервисов)
+  отложено до решения пользователя.
 
-Что было починено после первичной интеграции Яндекса:
-- в `engine/track_references.py` добавлены `yandex` (хост `music.yandex.*`, ссылки `/album/<album>/track/<track>` и `/track/<track>`,
-  канонический id `track:album`) и покрытие в `tests/test_track_references.py`;
-- тест `tests/test_shared_resolve_cache.py` теперь делает `monkeypatch.chdir(tmp_path)`, чтобы легаси-профили
-  не подхватывали реальные `*_resolve_cache.json` из рабочего каталога разработчика;
-- 6 новых ключей `YandexConnector` переведены во все 16 локалей (en + 15).
+## Текущее состояние (2026-12-21)
 
-Остаётся из плана Y1–Y7: живая проверка ISRC/лимитов Яндекса (`docs/providers/yandex-music.md`),
-`SERVICE_BLURBS` для Яндекса в `AccountCard.tsx` и прогон `live_confidence.py` с реальным аккаунтом.
-Не подгоняй тесты удалением проверок; новые факты об API фиксируй в `docs/providers/yandex-music.md`.
+- Последний коммит: `6cdd4e0` (fix release notes для root-истории); ранее — `42f2010` (убрана
+  кнопка «Что нового»), `fe315c4` (WAL вне транзакции), `0b06961` (админка/has_credentials),
+  `a4b8354`, `8dadf8a`, `db20a69` (мультиюзер).
+- CI на `6cdd4e0` зелёный: `test`, `frontend`, `release` завершены успешно; release-шаг
+  пропущен, потому что коммит не менял `RELEASE_PATHS`. Следующий push с изменениями app/frontend
+  создаст первый GitHub Release (тег `v0.3.x` по истории).
+- Локальные проверки: `pytest tests/ -q` — **2604 passed, 1 skipped**;
+  `pnpm -C frontend lint`, `i18n:check` (16 языков, 1645 сообщений), `test:unit` (23),
+  `build` — зелёные.
+- Production-инстанс развёрнут на `homeserver` (см. `../AGENTS.md`), `/health` → `{"ok":true}`,
+  публичный URL отвечает 200, `/api/auth/session` возвращает `multiuser: true` и 4 провайдера,
+  админ-API без сессии — 401. В `users.db` production уже есть зарегистрированные пользователи,
+  включая администратора; пароль/секреты в репозитории и документации не хранить.
+- Регистрация в мультиюзере открыта; ссылку на инстанс не публиковать в открытом интернете.
+  Возможное развитие — закрытая регистрация/инвайты (по решению пользователя).
+- Открытые вопросы (ждут решения пользователя): обновление витрины `site` (кнопка на Funnel и
+  список 4 сервисов); переписывание git-истории для удаления старых файлов апстрима до `396a0db`;
+  живая проверка Яндекса (`live_confidence.py`, `docs/providers/yandex-music.md`).
+
+## Известные ловушки (проверено на багах)
+
+- `SettingsStore.load()` всегда подмешивает `DEFAULT_SETTINGS` — не считать профиль настроенным
+  по непустому словарю `load()`. Для админки/статуса использовать `Connector.has_credentials()`
+  или статус коннектора (без сети для списков).
+- `AccountProfileStore.create()` сохраняет в локальные настройки пути `_FILE_DEFAULTS`
+  (`SPOTIFY_CACHE_FILE`, `YTMUSIC_AUTH_FILE`, `SOUNDCLOUD_TOKEN_FILE` и т.п.) — это не секреты
+  и не признак подключения.
+- `ProfileSettings.get()` для default-профиля подмешивает root settings/base env, локальные
+  значения — нет; пути файлов профиля также приходят через `activate()` env.
+- `PRAGMA journal_mode = WAL` — только вне транзакции; иначе на старом SQLite (production 3.13)
+  падает запуск приложения в цикл рестартов.
+- В `admin.py` валидация тела (`role`/`disabled`/`display_name`) должна идти до проверок
+  self/last-admin; ответ `PATCH` обязан включать `saved_tracks_count`.
+- `RequestSecurity` требует корректный `Host`/`Origin` и `X-SoundPush-Request`; в тестах
+  `TestClient` без `base_url="http://127.0.0.1"` получает 400 из-за host `testserver`.
+- Не подгоняй тесты удалением проверок; любые факты об API/лимитах — только проверенные,
+  с датой в `docs/providers/<provider>.md`.
