@@ -32,7 +32,7 @@ COPY --from=frontend /frontend/dist ./frontend/dist
 
 # SOUNDPUSH_ENV_FILE points the engine at SettingsStore's managed env so wizard-saved
 # credentials win over any stale .env.
-ENV PYTHONUNBUFFERED=1 SOUNDPUSH_DATA_DIR=/data SOUNDPUSH_ENV_FILE=/data/app.env
+ENV PYTHONUNBUFFERED=1 SOUNDPUSH_DATA_DIR=/data SOUNDPUSH_ENV_FILE=/data/app.env PYTHONPATH=/app
 ENV HOME=/data XDG_CACHE_HOME=/tmp/soundpush-cache
 RUN groupadd --gid 1000 soundpush && useradd --uid 1000 --gid 1000 --create-home soundpush \
     && mkdir -p /data /music && chown soundpush:soundpush /data /music
