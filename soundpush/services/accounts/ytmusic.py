@@ -119,7 +119,18 @@ class YTMusicConnector(Connector):
         return self.status()
 
     def begin_device(self) -> DeviceCode:
-        code = self._creds().get_code()
+        try:
+            code = self._creds().get_code()
+        except Exception as exc:
+            from ytmusicapi.auth.oauth.exceptions import BadOAuthClient, UnauthorizedOAuthClient
+
+            if isinstance(exc, (BadOAuthClient, UnauthorizedOAuthClient)):
+                raise ValueError(
+                    "Google rejected this OAuth client. Check that the client ID and secret belong "
+                    "to the same 'TVs and Limited Input devices' OAuth client and that YouTube Data "
+                    "API v3 is enabled in the project."
+                ) from exc
+            raise
         return DeviceCode(
             user_code=code["user_code"],
             verification_url=code["verification_url"],

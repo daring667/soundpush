@@ -10,6 +10,7 @@ caching, safety rails — is provider-agnostic and needs no change.
 """
 
 import os
+from collections.abc import Iterator
 
 from .amazon_music import AmazonMusicTarget
 from .anghami import AnghamiTarget
@@ -334,9 +335,23 @@ class AccountBoundTarget:
 
         def scoped(*args, **kwargs):
             with self.activate():
-                return value(*args, **kwargs)
+                result = value(*args, **kwargs)
+                if isinstance(result, Iterator):
+                    return self._scoped_iterator(result)
+                return result
 
         return scoped
+
+    def _scoped_iterator(self, iterator):
+        """Keep the profile active while a lazy provider iterator runs.
+
+        Generator methods such as ``iter_import_candidates`` execute their body
+        only on iteration, after the call that created them has returned. Without
+        re-entering ``activate`` they would read another profile's environment or
+        no credentials at all (for example Spotify cookie mode loses sp_dc).
+        """
+        with self.activate():
+            yield from iterator
 
 
 def _profiles(opts):

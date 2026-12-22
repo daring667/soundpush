@@ -367,7 +367,10 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
                 "redirect_uri": uri,
             }, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         if connector.auth_kind == "oauth_device":
-            code = connector.begin_device()
+            try:
+                code = connector.begin_device()
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=redact_text(exc)) from exc
             browser = request.cookies.get(COOKIE) or secrets.token_urlsafe(32)
             request.app.state.connection_attempts.begin(
                 profile.id, "device", browser=browser, owner_session=_owner_session(request), **asdict(code))

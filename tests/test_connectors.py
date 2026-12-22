@@ -271,6 +271,20 @@ def test_ytmusic_begin_device_surfaces_code(tmp_path, monkeypatch):
     assert dc.device_code == "dev123"
 
 
+def test_ytmusic_begin_device_reports_bad_oauth_client_as_value_error(tmp_path, monkeypatch):
+    from ytmusicapi.auth.oauth.exceptions import BadOAuthClient
+
+    c = _conn("ytmusic", tmp_path)
+
+    class FakeCreds:
+        def get_code(self):
+            raise BadOAuthClient("invalid_client")
+
+    monkeypatch.setattr(c, "_creds", lambda: FakeCreds())
+    with pytest.raises(ValueError, match="Google rejected this OAuth client"):
+        c.begin_device()
+
+
 def test_ytmusic_device_poll_reports_terminal_google_errors(tmp_path, monkeypatch):
     c = _conn("ytmusic", tmp_path)
     dc = DeviceCode("ABCD-1234", "https://google.com/device", "dev123", interval=5)

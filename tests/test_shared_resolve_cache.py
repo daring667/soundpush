@@ -179,6 +179,28 @@ def test_profile_paths_scopes_and_existing_files_are_preserved(accounts):
     assert "second-secret" not in Path(first_path).read_text()
 
 
+def test_account_bound_iterator_keeps_profile_environment_active(accounts):
+    import os
+
+    settings, profiles, first, second = accounts
+    profiles.settings_for(second.id).save({"DEEZER_REFRESH_TOKEN": "second-secret"})
+
+    class StreamingTarget(MirrorTarget):
+        source = "deezer"
+        name = "Deezer"
+
+        def pages(self):
+            yield os.environ.get("DEEZER_REFRESH_TOKEN")
+
+    raw = StreamingTarget()
+    raw.cache_file = profiles.resolve_cache_path(second.id)
+    bound = targets.AccountBoundTarget(raw, second, profiles)
+    pages = bound.pages()
+    assert "DEEZER_REFRESH_TOKEN" not in os.environ
+    assert list(pages) == ["second-secret"]
+    assert "DEEZER_REFRESH_TOKEN" not in os.environ
+
+
 @pytest.mark.parametrize("provider,identifier", [
     ("spotify", "4uLU6hMCjMI75M1A2tKUQC"), ("apple", "123"), ("tidal", "123"),
     ("qobuz", "123"), ("deezer", "123"), ("amazon", "B012345678"),

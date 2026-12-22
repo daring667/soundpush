@@ -130,6 +130,19 @@ def test_device_code_must_be_issued_for_same_browser(tmp_path, monkeypatch):
         assert seen == ["issued"]
 
 
+def test_oauth_device_client_config_error_is_422_not_500(tmp_path, monkeypatch):
+    from soundpush.services.accounts.ytmusic import YTMusicConnector
+
+    def fail(self):
+        raise ValueError("Google rejected this OAuth client.")
+
+    monkeypatch.setattr(YTMusicConnector, "begin_device", fail)
+    with TestClient(create_app(settings=SettingsStore(dir=tmp_path))) as browser:
+        response = browser.post("/api/accounts/ytmusic/connect")
+    assert response.status_code == 422
+    assert "Google rejected" in response.json()["detail"]
+
+
 def test_settings_only_exposes_public_projection(tmp_path):
     store = SettingsStore(dir=tmp_path)
     store.save({"LASTFM_SESSION_KEY": "private-session", "DEEZER_ARL": "private-cookie",
