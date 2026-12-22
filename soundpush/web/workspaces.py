@@ -11,7 +11,11 @@ from pathlib import Path
 
 from ..engine.logs import Event, set_sink
 from ..providers import SUPPORTED_PROVIDERS
-from ..services.account_profiles import PROVIDER_KEYS, AccountProfileStore
+from ..services.account_profiles import (
+    PROVIDER_KEYS,
+    SHARED_DEPLOYMENT_KEYS,
+    AccountProfileStore,
+)
 from ..services.activity_history import RETENTION_KEY, ActivityHistory
 from ..services.events import EventBus
 from ..services.folders import FolderBrowser
@@ -154,8 +158,8 @@ class UserWorkspace:
                 except asyncio.CancelledError:
                     pass
             self._history_task = None
-        for task in list(self.imports._tasks.values()):
-            task.cancel()
+        await self.imports.shutdown()
+        await self.transfers.shutdown()
         await self.playlist_backups.shutdown()
         await self.sync.shutdown()
 
@@ -169,7 +173,16 @@ class WorkspaceManager:
         self.users_root.mkdir(parents=True, exist_ok=True)
         owner_only(self.users_root, directory=True)
         self.user_store = user_store
-        self.base_env = os.environ.copy()
+        # Only deployment-level config is shared by every workspace. Personal
+        # provider grants (tokens, cookies, token-file paths) in the process
+        # environment must not become another listener's defaults, and must
+        # not be re-projected by SettingsStore.apply_to_env().
+        shared_env_keys = set(settings_router.PUBLIC_KEYS)
+        for keys in SHARED_DEPLOYMENT_KEYS.values():
+            shared_env_keys.update(keys)
+        self.base_env = {
+            key: value for key, value in os.environ.items() if key in shared_env_keys
+        }
         provider_keys = set().union(*PROVIDER_KEYS.values())
         self.managed_env_keys = (
             set(settings_router.MANAGED_KEYS)

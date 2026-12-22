@@ -140,13 +140,17 @@ async def export_library_to_playlist(request: Request, body: dict = Body(...)):
     destination_playlist_id = body.get("destination_playlist_id")
     name = body.get("name")
     description = str(body.get("description") or "")
-    public = bool(body.get("public", False))
+    public = body.get("public", False)
+    if not isinstance(public, bool):
+        raise HTTPException(status_code=422, detail="public must be a boolean.")
     track_ids = body.get("track_ids")
     if track_ids is not None and (
         not isinstance(track_ids, list)
         or not all(isinstance(t, str) and t for t in track_ids)
     ):
         raise HTTPException(status_code=422, detail="track_ids must be a list of track IDs.")
+    if track_ids == []:
+        raise HTTPException(status_code=422, detail="track_ids must contain at least one track ID.")
     tracks = await run_in_threadpool(store.get_tracks_by_ids, user["id"], track_ids)
     if not tracks:
         raise HTTPException(status_code=422, detail="No tracks found to export.")

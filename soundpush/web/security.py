@@ -8,6 +8,7 @@ import socket
 from urllib.parse import urlsplit
 
 from starlette._utils import get_route_path
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -114,14 +115,22 @@ class RequestSecurity:
 
         current_user = None
 
-        def owner_admission_error():
+        async def owner_admission_error():
             nonlocal protected, current_user
             protected = private_path and self.profile_auth.enabled
+            request = Request(scope)
             if self.workspace_manager is not None:
-                current_user = self.profile_auth.authenticate(Request(scope))
+                # UserAuth.authenticate reads sessions from SQLite and can wait
+                # on its busy timeout; never do that in the event-loop thread.
+                current_user = await run_in_threadpool(
+                    self.profile_auth.authenticate, request
+                )
                 signed_in = current_user is not None
             else:
-                signed_in = self.profile_auth.signed_in(Request(scope)) if protected else False
+                signed_in = (
+                    await run_in_threadpool(self.profile_auth.signed_in, request)
+                    if protected else False
+                )
             if protected and (method, path) not in PUBLIC_AUTH_ROUTES and not signed_in:
                 return JSONResponse(
                     {"detail": "Sign in to SoundPush to continue."}, status_code=401,
@@ -143,7 +152,7 @@ class RequestSecurity:
                     return await self.app(scope, app_receive, send)
             return await self.app(scope, app_receive, send)
 
-        denied = owner_admission_error()
+        denied = await owner_admission_error()
         if denied is not None:
             return await denied(scope, receive, send)
 
@@ -178,7 +187,7 @@ class RequestSecurity:
             except (ValueError, TimeoutError):
                 return await JSONResponse({"detail": "Request body too large or incomplete."}, status_code=413)(scope, receive, send)
             # Setup, sign-out or expiration may occur while a body is in transit.
-            denied = owner_admission_error()
+            denied = await owner_admission_error()
             if denied is not None:
                 return await denied(scope, receive, send)
             delivered = False

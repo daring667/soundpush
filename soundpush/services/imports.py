@@ -147,6 +147,21 @@ class ImportService:
         self._tasks: dict[str, asyncio.Task] = {}
         self._creation_starts: dict[str, asyncio.Task] = {}
 
+    async def shutdown(self):
+        """Cancel import workers and wait until they have wound down.
+
+        Workspace teardown (disable/delete) must not return while a worker is
+        still touching the SQLite archive or the provider clients.
+        """
+        tasks = {
+            task for task in (*self._tasks.values(), *self._creation_starts.values())
+            if not task.done()
+        }
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     # ------------------------------------------------------------------ wiring
 
     def _require_settings(self):

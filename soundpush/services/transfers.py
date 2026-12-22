@@ -36,6 +36,19 @@ from .playlist_links import (
 )
 
 
+async def _run_blocking(fn):
+    """Run a blocking transfer worker off the loop and never release the engine
+    slot while that worker is still alive after cancellation."""
+    work = asyncio.ensure_future(asyncio.to_thread(fn))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        await asyncio.wait({work})
+        if not work.cancelled():
+            work.exception()  # consume the worker's outcome; cancellation wins
+        raise
+
+
 def transfer(source, dest, src_pl, dest_pl, cache, *, execute, max_adds, preserve_order=False,
              on_progress=None, should_continue=None, source_tracks=None, only_keys=None,
              on_write_progress=None, on_metadata_progress=None):
@@ -367,6 +380,25 @@ class TransferService:
     def recover_history(self):
         self.history.recover()
 
+    async def shutdown(self):
+        """Stop in-flight transfers and wait for their blocking workers.
+
+        A workspace can be disabled or deleted while a transfer runs; its
+        directory may only be removed after these tasks have finished.
+        """
+        tasks = []
+        for job in self._jobs.values():
+            task = job.get("_task")
+            if task is None or task.done():
+                continue
+            if job.get("status") in {"queued", "busy", "running"}:
+                job["_control"] = "stop"
+            tasks.append(task)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     def _record(self, job, *, kind=None, progress=False):
         now = time.monotonic()
         signature = (job["status"], job.get("phase"))
@@ -630,6 +662,11 @@ class TransferService:
                            started_at=job.get("started_at") or utc_now())
                 self._record(job)
                 await worker(job, spec)
+        except asyncio.CancelledError:
+            # Teardown (workspace shutdown/disable) cancels the task. The
+            # blocking worker has already been awaited before we get here.
+            job.update(status="stopped", error=None)
+            raise
         except Exception as exc:
             # Setup failures (building a client or reading settings) also belong
             # in the audit trail, even before the engine worker is acquired.
@@ -675,7 +712,7 @@ class TransferService:
             )
 
         try:
-            result = await asyncio.to_thread(work)
+            result = await _run_blocking(work)
             job["added"] = base_added + result["added"]
             job["chronology_replayed"] += result["chronology_replayed"]
             rejected = {c["key"] for c in result["not_found"]}
@@ -754,7 +791,7 @@ class TransferService:
             return res
 
         try:
-            res = await asyncio.to_thread(work)
+            res = await _run_blocking(work)
             job["added"] = base_added + res["added"]
             job["deferred"] = res["deferred"]
             job["chronology_replayed"] = res.get("chronology_replayed", 0)

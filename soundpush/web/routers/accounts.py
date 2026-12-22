@@ -14,6 +14,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 
 from ...engine.targets import is_peer, target_class
 from ...engine.targets import supports_playlists as targets_supports_playlists
@@ -461,8 +462,16 @@ async def poll(account_id: str, request: Request, body: dict = Body(...)):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     code = DeviceCode(pending["user_code"], pending["verification_url"],
                       pending["device_code"], pending["interval"])
-    with request.app.state.account_profiles.activate(profile.id):
-        status = _conn(request, profile.id).poll_device(code)
+    profiles = request.app.state.account_profiles
+
+    def _poll_blocking():
+        # Both profile activation (a threading RLock + process env switch) and
+        # the provider's synchronous HTTP poll can block. Neither may run in
+        # the event-loop thread: a slow provider would freeze every user.
+        with profiles.activate(profile.id):
+            return _conn(request, profile.id).poll_device(code)
+
+    status = await run_in_threadpool(_poll_blocking)
     if status.state in {"connected", "error", "expired"}:
         request.app.state.connection_attempts.invalidate(profile.id)
     return _status_values(profile.provider, status)

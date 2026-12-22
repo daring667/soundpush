@@ -165,7 +165,9 @@ async def update_user(user_id: str, request: Request, body: dict = Body(...)):
     unknown = set(body) - {"role", "disabled", "display_name"}
     if unknown:
         raise HTTPException(status_code=422, detail=f"Unknown field: {sorted(unknown)[0]}")
-    if "role" in body and body["role"] not in {"admin", "user"}:
+    if "role" in body and (
+        not isinstance(body["role"], str) or body["role"] not in {"admin", "user"}
+    ):
         raise HTTPException(status_code=422, detail="Role must be 'admin' or 'user'.")
     if "disabled" in body and not isinstance(body["disabled"], bool):
         raise HTTPException(status_code=422, detail="disabled must be a boolean.")

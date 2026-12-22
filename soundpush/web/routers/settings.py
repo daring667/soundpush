@@ -71,9 +71,17 @@ MANAGED_KEYS = WRITABLE_KEYS | PLAYLIST_WEB_KEYS | {
 @router.get("/api/settings")
 def get_settings(request: Request):
     out = {k: v for k, v in request.app.state.settings.load().items() if k in PUBLIC_KEYS}
+    # In multiuser mode os.environ is a shared scratchpad temporarily
+    # projected with whichever workspace last ran the engine. Reading it here
+    # leaked another user's settings; use the frozen deployment snapshot.
+    if getattr(request.app.state, "multiuser", False):
+        manager = getattr(request.app.state, "workspaces", None)
+        defaults = getattr(manager, "base_env", {}) or {}
+    else:
+        defaults = os.environ
     for key in CONFIG_KEYS:
-        if key not in out and os.getenv(key):
-            out[key] = os.getenv(key)
+        if key not in out and defaults.get(key):
+            out[key] = defaults[key]
     out["DOWNLOAD_DIR"] = download_directory(request.app.state.settings)
     out[RETENTION_KEY] = str(parse_retention_days(out.get(RETENTION_KEY)) or DEFAULT_DAYS)
     out.pop("DOWNLOAD_DIR_CONFIRMED", None)

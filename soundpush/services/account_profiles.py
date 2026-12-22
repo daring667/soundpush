@@ -97,6 +97,20 @@ PROVIDER_KEYS["gaana"].add("GAANA_CACHE_FILE")
 PROVIDER_KEYS["jiosaavn"].add("JIOSAAVN_CACHE_FILE")
 PROVIDER_KEYS["audiomack"].add("AUDIOMACK_CACHE_FILE")
 
+# Provider variables a multi-user deployment may share with every workspace.
+# These configure the operator's OAuth application (or its mode), never a
+# listener's grant: access/refresh tokens, cookies and token-file paths must
+# come only from that workspace's own profile store.
+SHARED_DEPLOYMENT_KEYS = {
+    "spotify": frozenset({
+        "SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REDIRECT_URI",
+        "SPOTIFY_AUTH_MODE", "SPOTIFY_WRITE_BACKEND",
+    }),
+    "yandex": frozenset({"YANDEX_OAUTH_CLIENT_ID", "YANDEX_OAUTH_CLIENT_SECRET"}),
+    "ytmusic": frozenset({"YTMUSIC_OAUTH_CLIENT_ID", "YTMUSIC_OAUTH_CLIENT_SECRET"}),
+    "soundcloud": frozenset(),
+}
+
 _FILE_DEFAULTS = {
     "spotify": {
         "SPOTIFY_TOKEN_CACHE": "spotify_token_cache",
@@ -277,11 +291,14 @@ class AccountProfileStore:
         self._providers = tuple(providers or PROVIDER_KEYS)
         self._isolated_env = base_environment is not None
         if self._isolated_env:
+            # Isolated workspaces inherit only deployment-level app config.
+            # A personal token/cookie in the server environment must never
+            # become another listener's default profile credential.
             self._base_environment = {
                 key: str(base_environment[key])
                 for provider in self._providers
-                for key in PROVIDER_KEYS[provider]
-                if key in base_environment
+                for key in SHARED_DEPLOYMENT_KEYS.get(provider, frozenset())
+                if key in PROVIDER_KEYS[provider] and key in base_environment
             }
         else:
             self.capture_environment()

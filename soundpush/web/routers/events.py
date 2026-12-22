@@ -7,6 +7,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from ...services.activity_history import format_sync_log
 
@@ -76,7 +77,7 @@ async def events(request: Request):
         try:
             yield ": connected\n\n"  # flush headers immediately
             for e in bus.recent():  # backfill the current/last pass
-                if auth.enabled and not auth.signed_in(request):
+                if auth.enabled and not await run_in_threadpool(auth.signed_in, request):
                     return
                 yield _fmt(e)
             # Poll disconnect each second so a closed browser is noticed promptly
@@ -86,7 +87,7 @@ async def events(request: Request):
                     event = await asyncio.wait_for(q.get(), timeout=1.0)
                 except asyncio.TimeoutError:
                     event = None
-                if auth.enabled and not auth.signed_in(request):
+                if auth.enabled and not await run_in_threadpool(auth.signed_in, request):
                     return
                 yield _fmt(event) if event is not None else ": keep-alive\n\n"
         finally:

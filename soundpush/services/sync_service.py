@@ -30,8 +30,21 @@ from ..diagnostics import redact_data, redact_text
 
 
 async def _run_pass_async(opts, should_continue=None):
-    """Run one blocking pass off the event loop (patched in tests)."""
-    return await asyncio.to_thread(run_pass, opts, should_continue)
+    """Run one blocking pass off the event loop (patched in tests).
+
+    ``asyncio.to_thread`` cannot stop an already running thread. If the awaiting
+    task is cancelled, keep waiting for the pass (and therefore keep the engine
+    slot busy) until the worker has actually returned — otherwise the next pass
+    could enter the engine while the old one is still writing.
+    """
+    work = asyncio.ensure_future(asyncio.to_thread(run_pass, opts, should_continue))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        await asyncio.wait({work})
+        if not work.cancelled():
+            work.exception()  # consume the worker's outcome; cancellation wins
+        raise
 
 
 def next_boundary_delay(now, interval):
@@ -286,9 +299,15 @@ class SyncService:
         """Cancel every per-job scheduler — app teardown. (Not to be confused with
         stop(job_id), which aborts a single in-flight pass.)"""
         self._stopping = True
-        for jid in list(self._schedulers):
-            self._schedulers.pop(jid).cancel()
+        schedulers = list(self._schedulers.values())
+        self._schedulers.clear()
         self._next_run.clear()
+        for task in schedulers:
+            task.cancel()
+        # A scheduler can be inside run_job -> _run_pass_async. Await it so
+        # teardown returns only after the blocking engine worker has finished.
+        if schedulers:
+            await asyncio.gather(*schedulers, return_exceptions=True)
 
     async def _job_scheduler(self, job_id):
         try:

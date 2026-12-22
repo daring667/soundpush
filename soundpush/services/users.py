@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import secrets
 import sqlite3
@@ -253,8 +254,11 @@ class UserStore:
         now = time.time()
 
         with self._connect(immediate=True) as conn:
+            # SQLite's built-in NOCASE folds ASCII only; usernames may be
+            # Cyrillic or other Unicode. Compare with Python's casefold in the
+            # same immediate transaction so the uniqueness check is atomic.
             existing = conn.execute(
-                "SELECT 1 FROM users WHERE username = ?", (clean_user,)
+                "SELECT 1 FROM users WHERE CF(username) = ?", (clean_user.casefold(),)
             ).fetchone()
             if existing is not None:
                 raise UsernameConflictError("That username is already taken.")
@@ -278,7 +282,7 @@ class UserStore:
         clean_user = username.strip()
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT * FROM users WHERE username = ?", (clean_user,)
+                "SELECT * FROM users WHERE CF(username) = ?", (clean_user.casefold(),)
             ).fetchone()
         if row is None:
             # Constant-time decoy scrypt work so enumeration timing is muted.
@@ -495,11 +499,14 @@ class UserStore:
 
     def get_tracks_by_ids(self, user_id: str, track_ids: list[str] | None = None) -> list[dict]:
         with self._connect() as conn:
-            if not track_ids:
+            if track_ids is None:
                 rows = conn.execute(
                     "SELECT * FROM saved_tracks WHERE user_id = ? ORDER BY added_at DESC, id DESC",
                     (user_id,),
                 ).fetchall()
+            elif not track_ids:
+                # Explicitly selected nothing must not mean "the whole library".
+                rows = []
             else:
                 placeholders = ",".join("?" for _ in track_ids)
                 rows = conn.execute(
@@ -532,7 +539,20 @@ class UserStore:
                 source_url = str(item.get("source_url") or item.get("external_url") or "").strip()[:1000]
                 notes = str(item.get("notes") or "").strip()[:500]
                 duration = item.get("duration_ms")
-                duration_ms = int(duration) if isinstance(duration, (int, float)) and duration >= 0 else None
+                if duration is None:
+                    duration_ms = None
+                elif (
+                    isinstance(duration, bool)
+                    or not isinstance(duration, (int, float))
+                    or not math.isfinite(duration)
+                    or duration < 0
+                    or duration > 2**63 - 1
+                ):
+                    raise UserStoreError(
+                        "duration_ms must be a non-negative finite number of milliseconds."
+                    )
+                else:
+                    duration_ms = int(duration)
                 dkey = _dedupe_key(provider, track_id, title, artist, isrc)
                 existing = conn.execute(
                     "SELECT id FROM saved_tracks WHERE user_id = ? AND dedupe_key = ?",
