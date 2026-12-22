@@ -1914,3 +1914,64 @@ def test_transfer_to_deezer_reports_skipped_invalid_track_as_not_found(monkeypat
     assert result["added"] == 1
     assert [conflict["name"] for conflict in result["not_found"]] == ["Broken Track"]
 
+
+
+def test_terminal_transfer_jobs_are_pruned_by_ttl_and_lru(tmp_path, monkeypatch):
+    import soundpush.services.transfers as transfers_module
+
+    svc = TransferService(SettingsStore(dir=tmp_path), EventBus(), None)
+    monkeypatch.setattr(transfers_module, "TERMINAL_JOB_TTL", 60)
+    monkeypatch.setattr(transfers_module, "MAX_TERMINAL_JOBS", 2)
+    monkeypatch.setattr(transfers_module.time, "monotonic", lambda: 1000.0)
+    svc._jobs = {
+        "old": {"status": "done", "_terminal_at": 900.0},
+        "first": {"status": "done", "_terminal_at": 990.0},
+        "second": {"status": "done", "_terminal_at": 995.0},
+        "third": {"status": "done", "_terminal_at": 999.0},
+        "running": {"status": "running", "_terminal_at": 1.0},
+        "stopping": {"status": "stopped", "_task": SimpleNamespace(done=lambda: False), "_terminal_at": 1.0},
+    }
+    svc._prune_jobs()
+    assert set(svc._jobs) == {"second", "third", "running", "stopping"}
+
+    # A live reference to a pruned job is gone; the durable history answers get().
+    assert "old" not in svc._jobs
+
+
+def test_apply_resolved_rehydrates_pruned_job_from_durable_history(monkeypatch, tmp_path):
+    async def scenario():
+        _src, dst = _service(monkeypatch, tmp_path)
+        written = []
+        dst.add = lambda playlist, ids: written.append((playlist["id"], list(ids)))
+        bus = EventBus()
+        bus.bind_loop(asyncio.get_running_loop())
+        settings = SettingsStore(dir=tmp_path)
+        svc = TransferService(settings, bus, SyncService(settings, bus))
+        job = svc.submit({
+            "source_provider": "apple", "source_playlist_id": "p1",
+            "dest_provider": "ytmusic", "dest_playlist_id": "p1",
+        })
+        done = await _await_job(svc, job["id"])
+        assert done["status"] == "done"
+        key = done["conflicts"][0]["key"]
+        # Source tracks are off the live job but retained while a conflict is open.
+        assert "_source_tracks" not in done
+        assert svc.history.source_tracks(job["id"]) is not None
+
+        # Simulate a restart: a new service has no in-memory job for this id.
+        bus2 = EventBus()
+        bus2.bind_loop(asyncio.get_running_loop())
+        svc2 = TransferService(SettingsStore(dir=tmp_path), bus2, SyncService(SettingsStore(dir=tmp_path), bus2))
+        monkeypatch.setattr(TransferService, "_build", lambda self, pid, opts: dst)
+        assert job["id"] not in svc2._jobs
+        assert svc2.get(job["id"])["historical"] is True
+        assert svc2.resolve(job["id"], key, "c8i1Qpcnsa8") is True
+        assert svc2.apply_resolved(job["id"]) is True
+        applied = await _await_job(svc2, job["id"])
+        assert applied["status"] == "done", applied["error"]
+        assert written == [("p1", ["c8i1Qpcnsa8"])]
+        assert applied["conflicts"][0]["applied"] is True
+        assert svc2.history.source_tracks(job["id"]) is None
+        assert "_source_tracks" not in svc2._jobs[job["id"]]
+
+    asyncio.run(scenario())

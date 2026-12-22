@@ -32,6 +32,10 @@ def _http_error(exc: Exception) -> HTTPException:
         detail = redact_text(exc)
         if "too large" in detail.casefold() or "too many tracks" in detail.casefold():
             return HTTPException(status_code=413, detail=detail)
+        if "quota" in detail.casefold():
+            return HTTPException(status_code=507, detail=detail)
+        if "limit reached" in detail.casefold() or "too many active" in detail.casefold():
+            return HTTPException(status_code=429, detail=detail)
         status = 404 if "not found" in detail.casefold() else 422
         return HTTPException(status_code=status, detail=detail)
     return HTTPException(status_code=422, detail=redact_text(exc))

@@ -12,16 +12,22 @@ from starlette.concurrency import run_in_threadpool
 from ..providers import SUPPORTED_PROVIDERS
 from ..services.users import (
     SESSION_TTL_SECONDS,
+    RegistrationLimitError,
     UserStore,
     UserStoreError,
     UsernameConflictError,
 )
 from .profile_auth import COOKIE, MAX_CREDENTIAL_BODY
+from .security_audit import record_security_event
 
 LOGIN_ATTEMPTS = 8
 LOGIN_WINDOW = 60
+LOGIN_ACCOUNT_ATTEMPTS = 10
+LOGIN_ACCOUNT_WINDOW = 300
 REGISTER_ATTEMPTS = 10
 REGISTER_WINDOW = 300
+REGISTER_USERNAME_ATTEMPTS = 5
+REGISTER_USERNAME_WINDOW = 300
 MAX_CLIENTS = 1024
 
 MULTIUSER_PUBLIC_ROUTES = {
@@ -61,35 +67,50 @@ class UserAuth:
         self._register_attempts: dict[str, tuple[float, int]] = {}
         self._verifying = 0
 
+    @staticmethod
+    def _name_key(prefix: str, value: object) -> str | None:
+        if not isinstance(value, str) or not value.strip():
+            return None
+        return f"{prefix}:{value.strip().casefold()[:256]}"
+
     def _check_rate_limit(
-        self, bucket: dict[str, tuple[float, int]], client: str, limit: int, window: int
+        self,
+        bucket: dict[str, tuple[float, int]],
+        checks: list[tuple[str, int, int]],
     ) -> None:
+        """Apply several independent windows (client IP, account, username)."""
         now = monotonic()
         stale = [k for k, (until, _) in bucket.items() if until <= now]
         for k in stale:
             del bucket[k]
-        until, count = bucket.get(client, (now + window, 0))
-        if count >= limit:
-            retry_after = max(1, ceil(until - now))
-            raise HTTPException(
-                429,
-                "Too many attempts. Please wait a moment and try again.",
-                headers={"Retry-After": str(retry_after)},
-            )
-        if self._verifying >= 4 or (not count and len(bucket) >= MAX_CLIENTS):
+        for key, limit, window in checks:
+            until, count = bucket.get(key, (now + window, 0))
+            if count >= limit:
+                retry_after = max(1, ceil(until - now))
+                raise HTTPException(
+                    429,
+                    "Too many attempts. Please wait a moment and try again.",
+                    headers={"Retry-After": str(retry_after)},
+                )
+        new_keys = [key for key, _, _ in checks if key not in bucket]
+        if self._verifying >= 4 or (new_keys and len(bucket) + len(new_keys) > MAX_CLIENTS):
             raise HTTPException(
                 429,
                 "Too many concurrent authentication requests.",
                 headers={"Retry-After": "1"},
             )
-        bucket[client] = (until, count + 1)
+        for key, _limit, window in checks:
+            until, count = bucket.get(key, (now + window, 0))
+            bucket[key] = (until, count + 1)
 
     async def register(
         self, client: str, username: object, password: object, display_name: object = None
     ) -> tuple[dict, str]:
-        self._check_rate_limit(
-            self._register_attempts, client, REGISTER_ATTEMPTS, REGISTER_WINDOW
-        )
+        checks = [(f"client:{client}", REGISTER_ATTEMPTS, REGISTER_WINDOW)]
+        username_key = self._name_key("username", username)
+        if username_key:
+            checks.append((username_key, REGISTER_USERNAME_ATTEMPTS, REGISTER_USERNAME_WINDOW))
+        self._check_rate_limit(self._register_attempts, checks)
         self._verifying += 1
         try:
             user = await run_in_threadpool(
@@ -100,6 +121,8 @@ class UserAuth:
             )
         except UsernameConflictError as exc:
             raise HTTPException(409, str(exc)) from None
+        except RegistrationLimitError as exc:
+            raise HTTPException(403, str(exc)) from None
         except UserStoreError as exc:
             raise HTTPException(422, str(exc)) from None
         finally:
@@ -108,9 +131,12 @@ class UserAuth:
         return user, token
 
     async def login(self, client: str, username: object, password: object) -> tuple[dict, str]:
-        self._check_rate_limit(
-            self._login_attempts, client, LOGIN_ATTEMPTS, LOGIN_WINDOW
-        )
+        client_key = f"client:{client}"
+        checks = [(client_key, LOGIN_ATTEMPTS, LOGIN_WINDOW)]
+        username_key = self._name_key("login", username)
+        if username_key:
+            checks.append((username_key, LOGIN_ACCOUNT_ATTEMPTS, LOGIN_ACCOUNT_WINDOW))
+        self._check_rate_limit(self._login_attempts, checks)
         self._verifying += 1
         try:
             user, err = await run_in_threadpool(self.store.authenticate, username, password)
@@ -120,7 +146,9 @@ class UserAuth:
             if err == "disabled":
                 raise HTTPException(403, "This account has been disabled by an administrator.")
             raise HTTPException(401, "Incorrect username or password.")
-        self._login_attempts.pop(client, None)
+        self._login_attempts.pop(client_key, None)
+        if username_key:
+            self._login_attempts.pop(username_key, None)
         token = await run_in_threadpool(self.store.create_session, user["id"])
         return user, token
 
@@ -169,15 +197,28 @@ async def session(request: Request, response: Response):
     }
 
 
+_REGISTER_OUTCOMES = {409: "conflict", 403: "denied", 422: "invalid", 429: "rate_limited"}
+_LOGIN_OUTCOMES = {401: "invalid", 403: "disabled", 429: "rate_limited"}
+
+
 @router.post("/register", status_code=201)
 async def register(request: Request):
     auth: UserAuth = request.app.state.user_auth
-    body = await _read_json_body(request)
-    user, token = await auth.register(
-        _client_key(request),
-        body.get("username"),
-        body.get("password"),
-        body.get("display_name"),
+    try:
+        body = await _read_json_body(request)
+        user, token = await auth.register(
+            _client_key(request),
+            body.get("username"),
+            body.get("password"),
+            body.get("display_name"),
+        )
+    except HTTPException as exc:
+        outcome = _REGISTER_OUTCOMES.get(exc.status_code, "invalid")
+        await record_security_event(request, "auth.register", outcome)
+        raise
+    await record_security_event(
+        request, "auth.register", "success",
+        actor_id=user["id"], target_user_id=user["id"],
     )
     await request.app.state.workspaces.get_workspace(user["id"], start=True)
     response = JSONResponse({"user": user}, status_code=201)
@@ -189,11 +230,20 @@ async def register(request: Request):
 @router.post("/login")
 async def login(request: Request):
     auth: UserAuth = request.app.state.user_auth
-    body = await _read_json_body(request)
-    user, token = await auth.login(
-        _client_key(request),
-        body.get("username"),
-        body.get("password"),
+    try:
+        body = await _read_json_body(request)
+        user, token = await auth.login(
+            _client_key(request),
+            body.get("username"),
+            body.get("password"),
+        )
+    except HTTPException as exc:
+        outcome = _LOGIN_OUTCOMES.get(exc.status_code, "invalid")
+        await record_security_event(request, "auth.login", outcome)
+        raise
+    await record_security_event(
+        request, "auth.login", "success",
+        actor_id=user["id"], target_user_id=user["id"],
     )
     auth.logout(request)
     await request.app.state.workspaces.get_workspace(user["id"], start=True)
@@ -206,7 +256,13 @@ async def login(request: Request):
 @router.post("/logout", status_code=204)
 async def logout(request: Request, response: Response):
     auth: UserAuth = request.app.state.user_auth
+    user = auth.current_user(request)
     auth.logout(request)
+    if user is not None:
+        await record_security_event(
+            request, "auth.logout", "success",
+            actor_id=user["id"], target_user_id=user["id"],
+        )
     response.delete_cookie(
         COOKIE, httponly=True, samesite="lax", secure=request.url.scheme == "https"
     )

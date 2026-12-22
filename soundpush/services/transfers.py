@@ -7,6 +7,7 @@ is a follow-up.
 """
 
 import asyncio
+import threading
 import time
 import uuid
 from types import SimpleNamespace
@@ -29,6 +30,7 @@ from ..engine.targets.base import (
     _ordered_current_matches,
     _split_add_results,
 )
+from . import limits
 from .playlists import playlist_image
 from .transfer_history import TransferHistory, utc_now
 from .playlist_links import (
@@ -365,6 +367,15 @@ class TransferPreviewError(ValueError):
     be shown to the user unchanged."""
 
 
+class TransferLimitError(ValueError):
+    """The user already has the maximum number of active transfers."""
+
+
+TERMINAL_JOB_STATUSES = {"done", "error", "stopped"}
+TERMINAL_JOB_TTL = 30 * 60
+MAX_TERMINAL_JOBS = 100
+
+
 class TransferService:
     """One-off cross-service copies, serialized with syncs via SyncService. Jobs
     retain durable audit snapshots alongside their live worker state."""
@@ -375,10 +386,63 @@ class TransferService:
         self._sync = sync
         self._profiles = profiles
         self._jobs = {}
+        self._jobs_lock = threading.RLock()
         self.history = TransferHistory(settings.data_dir)
 
     def recover_history(self):
         self.history.recover()
+
+    def _prune_jobs(self):
+        """Drop terminal jobs from memory after a TTL, keeping a bounded LRU set.
+
+        The durable history row remains the source of truth for the Transfers
+        page and for applying saved matches after the live job is gone."""
+        now = time.monotonic()
+        with self._jobs_lock:
+            terminal = []
+            for job_id, job in list(self._jobs.items()):
+                if job.get("status") not in TERMINAL_JOB_STATUSES:
+                    continue
+                task = job.get("_task")
+                if task is not None and not task.done():
+                    continue
+                stamp = job.get("_terminal_at")
+                if not isinstance(stamp, (int, float)):
+                    stamp = now
+                    job["_terminal_at"] = stamp
+                if now - stamp >= TERMINAL_JOB_TTL:
+                    self._jobs.pop(job_id, None)
+                else:
+                    terminal.append((stamp, job_id))
+            overflow = len(terminal) - MAX_TERMINAL_JOBS
+            if overflow > 0:
+                terminal.sort()
+                for _stamp, job_id in terminal[:overflow]:
+                    self._jobs.pop(job_id, None)
+
+    def _restore_job(self, job_id):
+        """Rehydrate a terminal job from durable history for match resolution."""
+        saved = self.history.get(job_id)
+        if not saved:
+            return None
+        saved.pop("events", None)
+        saved.pop("historical", None)
+        saved["_control"] = "run"
+        saved.setdefault("preserve_order", False)
+        saved.setdefault("added", 0)
+        saved.setdefault("conflicts", [])
+        saved["_spec"] = {
+            "source_account": (saved.get("source") or {}).get("account"),
+            "source_playlist_id": (saved.get("source") or {}).get("playlist_id"),
+            "dest_account": (saved.get("dest") or {}).get("account"),
+            "dest_playlist_id": (saved.get("dest") or {}).get("playlist_id"),
+            "dest_name": (saved.get("dest") or {}).get("playlist_name") or "",
+            "preserve_order": bool(saved.get("preserve_order")),
+        }
+        source_tracks = self.history.source_tracks(job_id)
+        if source_tracks is not None:
+            saved["_source_tracks"] = source_tracks
+        return saved
 
     async def shutdown(self):
         """Stop in-flight transfers and wait for their blocking workers.
@@ -408,6 +472,17 @@ class TransferService:
         for field in ("created_at", "updated_at", "finished_at"):
             job[field] = snapshot[field]
         job["_history_saved"], job["_history_state"] = now, signature
+        if job["status"] in TERMINAL_JOB_STATUSES:
+            job.setdefault("_terminal_at", now)
+            conflicts = job.get("conflicts") or []
+            if not any(not conflict.get("applied") for conflict in conflicts):
+                self.history.delete_payload(job["id"])
+            # Source tracks live in the compressed history payload while a
+            # conflict can still be applied; never keep the full playlist in RAM.
+            job.pop("_source_tracks", None)
+        else:
+            job.pop("_terminal_at", None)
+        self._prune_jobs()
 
     def preview(self, url, account_id=None):
         """Resolve a pasted playlist link into a startable transfer source.
@@ -522,14 +597,25 @@ class TransferService:
             "_spec": normalized_spec,  # kept so resume re-runs the same account pair
             "_control": "run",  # "run" | "pause" | "stop" — polled by the running loop
         }
-        self._jobs[job["id"]] = job
+        with self._jobs_lock:
+            self._prune_jobs()
+            active = sum(
+                1 for existing in self._jobs.values()
+                if existing.get("status") in {"queued", "busy", "running", "paused"}
+            )
+            if active >= limits.max_active_transfers():
+                raise TransferLimitError(
+                    f"Transfer limit reached. Wait for an active copy to finish "
+                    f"(maximum {limits.max_active_transfers()} active transfers)."
+                )
+            self._jobs[job["id"]] = job
         self._record(job)
         self._schedule(job, self._run)
         return job
 
     @staticmethod
     def _schedule(job, run):
-        task = asyncio.create_task(run(job, job["_spec"]))
+        task = asyncio.create_task(run(job, job.get("_spec") or {}))
         job["_task"] = task
 
         def finished(done):
@@ -539,7 +625,9 @@ class TransferService:
         task.add_done_callback(finished)
 
     def get(self, job_id):
-        live = self._jobs.get(job_id)
+        self._prune_jobs()
+        with self._jobs_lock:
+            live = self._jobs.get(job_id)
         if live is not None:
             return live
         saved = self.history.get(job_id)
@@ -554,12 +642,16 @@ class TransferService:
         """Active jobs (queued/running/paused) for the dashboard. Terminal jobs
         (done/stopped/error) are dropped so the in-memory list can't grow without
         bound in any view — the Transfers page still fetches its own job by id."""
+        self._prune_jobs()
         active = {"queued", "busy", "running", "paused"}
-        return [self.public(j) for j in self._jobs.values() if j["status"] in active]
+        with self._jobs_lock:
+            jobs = list(self._jobs.values())
+        return [self.public(j) for j in jobs if j["status"] in active]
 
     def pause(self, job_id):
         """Ask a running transfer to stop at the next track and hold as `paused`.
         The worker thread returns, freeing the shared engine for scheduled syncs."""
+        self._prune_jobs()
         job = self._jobs.get(job_id)
         if not job or job["status"] != "running":
             return False
@@ -570,6 +662,7 @@ class TransferService:
     def resume(self, job_id):
         """Re-run a paused transfer from its stored spec; dedup skips what's
         already on the destination, so it continues where it left off."""
+        self._prune_jobs()
         job = self._jobs.get(job_id)
         if not job or job["status"] != "paused":
             return False
@@ -582,14 +675,27 @@ class TransferService:
 
     def apply_resolved(self, job_id):
         """Apply saved matches to this copy's existing destination playlist."""
-        job = self._jobs.get(job_id)
+        self._prune_jobs()
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+        if job is None:
+            job = self._restore_job(job_id)
         if not job or job["status"] not in ("done", "error", "stopped"):
             return False
-        if not job.get("_source_tracks") or not job["dest"].get("playlist_id"):
+        if not job["dest"].get("playlist_id"):
             return False
         if not any(c["resolved"] and not c.get("applied") for c in job["conflicts"]):
             return False
+        if not job.get("_source_tracks"):
+            tracks = self.history.source_tracks(job_id)
+            if tracks is not None:
+                job["_source_tracks"] = tracks
+        if not job.get("_source_tracks"):
+            return False
         job.update(status="queued", phase="waiting", error=None, _control="run", _apply_mode=True)
+        job.pop("_terminal_at", None)
+        with self._jobs_lock:
+            self._jobs[job_id] = job
         self._record(job, kind="apply_matches")
         self._schedule(job, self._run_resolved)
         return True
@@ -597,8 +703,9 @@ class TransferService:
     def stop(self, job_id):
         """Abort a transfer for good. Adds already written stay on the destination
         (stop means 'add no more', not 'undo')."""
+        self._prune_jobs()
         job = self._jobs.get(job_id)
-        if not job or job["status"] in ("done", "error", "stopped"):
+        if not job or job["status"] in TERMINAL_JOB_STATUSES:
             return False
         job["_control"] = "stop"
         if job["status"] in ("queued", "busy", "paused"):
@@ -611,7 +718,13 @@ class TransferService:
 
     def resolve(self, job_id, key, dest_id):
         """Persist a manual match before marking it ready to apply."""
-        job = self._jobs.get(job_id)
+        self._prune_jobs()
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+        restored = False
+        if job is None:
+            job = self._restore_job(job_id)
+            restored = job is not None
         if not job or job["status"] in ("queued", "running", "busy"):
             return False
         conflict = next((c for c in job["conflicts"] if c["key"] == key and not c.get("applied")), None)
@@ -639,6 +752,9 @@ class TransferService:
             cache["dirty"] = True
             save_cache(cache_file, cache, manual_keys={key})
         conflict.update(resolved=True, dest_id=dest_id)
+        if restored:
+            with self._jobs_lock:
+                self._jobs[job_id] = job
         self._record(job, kind="match_saved")
         return True
 
@@ -700,7 +816,9 @@ class TransferService:
             # These are the exact saved choices for this job and account. A
             # changed source playlist or another profile's cache cannot replace
             # them. The full original snapshot also preserves chronology repair.
-            cache = load_cache(job["_dest_cache_file"])
+            cache_file = job.get("_dest_cache_file")
+            cache = load_cache(cache_file) if cache_file else load_target_cache(dst)
+            job["_dest_cache_file"] = cache_file or dst.cache_file
             cache["search"].update(pending)
             cache["manual"].update(pending)
             source = SimpleNamespace(source=job["source"]["provider"], playlist_tracks=lambda _: ())
@@ -765,6 +883,8 @@ class TransferService:
             cache = load_target_cache(dst)
             read_source = getattr(src, "playlist_tracks_for_transfer", src.playlist_tracks)
             job["_source_tracks"] = list(read_source(src_pl))
+            if job["_source_tracks"]:
+                self.history.save_source_tracks(job["id"], job["_source_tracks"])
             job["unavailable"] = sum(bool(track.get("unavailable")) for track in job["_source_tracks"])
             self._emit("section", f"transfer: {job['source']['playlist_name']} -> {dst.name}", "transfer")
 

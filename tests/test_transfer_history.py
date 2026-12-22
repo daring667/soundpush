@@ -136,3 +136,17 @@ def test_parallel_progress_saves_preserve_audit_and_latest_snapshot(tmp_path):
     reopened = TransferHistory(tmp_path)
     assert reopened.list(limit=100)["total"] == 30
     assert all(len(reopened.get(str(n))["events"]) == 1 for n in range(30))
+
+
+def test_source_tracks_payload_is_redacted_compressed_and_deletable(tmp_path):
+    store = TransferHistory(tmp_path)
+    store.save(job("payload", "done"))
+    store.save_source_tracks("payload", [
+        {"name": "Song", "artist": "Artist", "access_token": "never store"},
+    ])
+    restored = store.source_tracks("payload")
+    assert restored[0]["name"] == "Song"
+    assert restored[0]["access_token"] == "[redacted]"
+    assert b"never store" not in (tmp_path / "transfer_history.db").read_bytes()
+    store.delete_payload("payload")
+    assert store.source_tracks("payload") is None

@@ -7,21 +7,49 @@ from functools import lru_cache
 from pathlib import Path
 
 
-def write_private(path, payload):
-    """Replace a JSON credential file atomically with an owner-only copy."""
+def _fsync_directory(path):
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def write_private_text(path, text):
+    """Atomically replace an owner-private text file, flushing it to disk first."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                     delete=False) as handle:
-        temporary = Path(handle.name)
-        try:
-            owner_only(temporary)
-            json.dump(payload, handle)
-            handle.close()
-            os.replace(temporary, path)
-        finally:
-            handle.close()
-            temporary.unlink(missing_ok=True)
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(name)
+    try:
+        owner_only(temporary)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            fd = -1
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        _fsync_directory(path.parent)
+    except BaseException:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def write_private(path, payload):
+    """Replace a JSON credential file atomically with an owner-only copy."""
+    write_private_text(path, json.dumps(payload))
 
 
 @lru_cache(maxsize=1)

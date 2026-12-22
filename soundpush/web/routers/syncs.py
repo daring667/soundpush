@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from ...providers import SUPPORTED_PROVIDER_SET
-from ...services.syncs import sync_job_from_dict, validate_sync_job
+from ...services.syncs import SyncJobLimitError, sync_job_from_dict, validate_sync_job
 
 router = APIRouter()
 
@@ -70,13 +70,15 @@ def list_syncs(request: Request):
 
 @router.post("/api/syncs")
 async def create_sync(request: Request, values: dict = Body(...)):
-    job = request.app.state.syncs.upsert(
-        _job_from(
-            values,
-            request.app.state.syncs.profiles,
-            multiuser=getattr(request.app.state, "multiuser", False),
-        )
+    job_values = _job_from(
+        values,
+        request.app.state.syncs.profiles,
+        multiuser=getattr(request.app.state, "multiuser", False),
     )
+    try:
+        job = request.app.state.syncs.upsert(job_values)
+    except SyncJobLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     await request.app.state.sync.reconcile()
     return asdict(job)
 
@@ -86,11 +88,15 @@ async def update_sync(job_id: str, request: Request, values: dict = Body(...)):
     existing = request.app.state.syncs.get(job_id)
     if existing is None:
         return JSONResponse({"detail": "not found"}, status_code=404)
-    job = request.app.state.syncs.upsert(_job_from(
+    job_values = _job_from(
         {**asdict(existing), **values, "id": job_id},
         request.app.state.syncs.profiles,
         multiuser=getattr(request.app.state, "multiuser", False),
-    ))
+    )
+    try:
+        job = request.app.state.syncs.upsert(job_values)
+    except SyncJobLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     await request.app.state.sync.reconcile()
     return asdict(job)
 

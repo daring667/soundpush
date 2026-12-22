@@ -93,7 +93,10 @@ async def import_playlist_to_library(request: Request, body: dict = Body(...)):
     if not items:
         raise HTTPException(status_code=422, detail="This playlist has no tracks to save.")
     store = request.app.state.user_store
-    result = await run_in_threadpool(store.add_tracks, user["id"], items)
+    try:
+        result = await run_in_threadpool(store.add_tracks, user["id"], items)
+    except UserStoreError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return JSONResponse(
         {
             "added": result["added"],

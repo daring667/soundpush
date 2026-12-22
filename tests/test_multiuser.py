@@ -47,6 +47,17 @@ def _login(client: TestClient, username: str, password: str = "friend-pass-123")
     )
 
 
+def _bootstrap_admin(app, username: str = "owner", password: str = "owner-admin-pass"):
+    return app.state.user_store.create_admin(username, password)
+
+
+def _login_admin(client: TestClient, app, username: str = "owner", password: str = "owner-admin-pass"):
+    _bootstrap_admin(app, username, password)
+    response = _login(client, username, password)
+    assert response.status_code == 200
+    return response.json()["user"]
+
+
 def test_user_store_enables_wal_outside_transaction(tmp_path):
     import sqlite3
 
@@ -88,8 +99,10 @@ def test_first_user_is_admin_and_auth_boundaries(multi_app):
         r1 = _register(client, "Alice", "friend-pass-123", display_name="Alice M")
         assert r1.status_code == 201
         u1 = r1.json()["user"]
-        assert u1["role"] == "admin"
+        # Public registration never grants administrator access.
+        assert u1["role"] == "user"
         assert u1["display_name"] == "Alice M"
+        assert client.get("/api/admin/users").status_code == 403
 
         # Case-insensitive duplicate fails.
         client.cookies.clear()
@@ -98,6 +111,13 @@ def test_first_user_is_admin_and_auth_boundaries(multi_app):
         assert r2.status_code == 201
         assert r2.json()["user"]["role"] == "user"
         assert client.get("/api/admin/users").status_code == 403
+
+        # The owner bootstraps an administrator explicitly (never through HTTP).
+        client.cookies.clear()
+        admin = _login_admin(client, multi_app)
+        assert admin["role"] == "admin"
+        assert admin["username"] == "owner"
+        assert client.get("/api/admin/users").status_code == 200
 
 
 def test_user_workspace_isolation_and_provider_restriction(multi_app, tmp_path, monkeypatch):
@@ -298,7 +318,7 @@ def test_personal_library_crud_import_and_export(multi_app, monkeypatch):
 
 def test_admin_user_management_and_secret_redaction(multi_app):
     with TestClient(multi_app) as client:
-        admin = _register(client, "owner").json()["user"]
+        admin = _login_admin(client, multi_app)
         admin_cookies = dict(client.cookies)
         client.cookies.clear()
         friend = _register(client, "friend").json()["user"]
@@ -399,7 +419,7 @@ def test_admin_user_management_and_secret_redaction(multi_app):
 
 def test_admin_accounts_reflect_actual_credentials(multi_app):
     with TestClient(multi_app) as client:
-        admin = _register(client, "owner").json()["user"]
+        admin = _login_admin(client, multi_app)
         admin_cookies = dict(client.cookies)
         client.cookies.clear()
         friend = _register(client, "friend").json()["user"]

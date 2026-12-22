@@ -7,6 +7,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ...services.accounts import CONNECTORS
 from ...services.users import LastAdminError, UserNotFoundError, UserStoreError
+from ..security_audit import record_security_event
 
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
@@ -157,6 +158,29 @@ async def get_user_library(
     )
 
 
+@router.get("/security-audit")
+async def security_audit(
+    request: Request,
+    action: str = "",
+    outcome: str = "",
+    actor_id: str = "",
+    target_user_id: str = "",
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    _require_admin(request)
+    store = request.app.state.user_store
+    return await run_in_threadpool(
+        store.list_security_audit,
+        limit=limit,
+        offset=offset,
+        action=action,
+        outcome=outcome,
+        actor_id=actor_id,
+        target_user_id=target_user_id,
+    )
+
+
 @router.patch("/users/{user_id}")
 async def update_user(user_id: str, request: Request, body: dict = Body(...)):
     admin = _require_admin(request)
@@ -178,9 +202,11 @@ async def update_user(user_id: str, request: Request, body: dict = Body(...)):
             raise HTTPException(status_code=400, detail="You cannot disable your own account.")
         if "role" in body and body["role"] != "admin":
             raise HTTPException(status_code=400, detail="You cannot demote your own administrator role.")
+    store = request.app.state.user_store
+    before = await run_in_threadpool(store.get_user, user_id)
     try:
         updated = await run_in_threadpool(
-            request.app.state.user_store.update_user,
+            store.update_user,
             user_id,
             role=body.get("role"),
             disabled=body.get("disabled"),
@@ -192,6 +218,20 @@ async def update_user(user_id: str, request: Request, body: dict = Body(...)):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except UserStoreError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    events = []
+    if before is not None:
+        if updated["role"] != before["role"]:
+            events.append("user.role_granted" if updated["role"] == "admin" else "user.role_revoked")
+        if updated["disabled"] != before["disabled"]:
+            events.append("user.disabled" if updated["disabled"] else "user.enabled")
+        if updated["display_name"] != before["display_name"]:
+            events.append("user.renamed")
+    for event in events:
+        await record_security_event(
+            request, event, "success",
+            actor_id=admin["id"], target_user_id=user_id,
+        )
 
     if updated["disabled"]:
         ws = request.app.state.workspaces._workspaces.get(user_id)
@@ -219,5 +259,9 @@ async def delete_user(user_id: str, request: Request):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except LastAdminError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await record_security_event(
+        request, "user.deleted", "success",
+        actor_id=admin["id"], target_user_id=user_id,
+    )
     await workspaces.delete_user_workspace(user_id)
     return {"ok": True}

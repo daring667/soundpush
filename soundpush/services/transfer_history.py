@@ -1,5 +1,6 @@
 """Persistent transfer snapshots and a state-change audit trail in the data volume."""
 
+import gzip
 import json
 import os
 import sqlite3
@@ -43,6 +44,10 @@ class TransferHistory:
                     event TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS events_transfer ON transfer_events(transfer_id, sequence);
+                CREATE TABLE IF NOT EXISTS transfer_payloads (
+                    transfer_id TEXT PRIMARY KEY,
+                    payload BLOB NOT NULL
+                );
             """)
 
     @contextmanager
@@ -92,6 +97,32 @@ class TransferHistory:
                          for key in ("playlist_name", "playlist_id")).lower(), json.dumps(snapshot),
             ))
         return snapshot
+
+    def save_source_tracks(self, job_id, source_tracks):
+        """Persist the private source snapshot needed to apply saved matches later.
+
+        It lives in its own compressed table so history listings never carry the
+        full playlist payload, and it is redacted before it reaches the disk.
+        """
+        payload = redact_data(json.loads(json.dumps(source_tracks)))
+        blob = gzip.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), compresslevel=6)
+        with self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO transfer_payloads(transfer_id,payload) VALUES (?,?)",
+                       (job_id, blob))
+
+    def source_tracks(self, job_id):
+        with self._connect() as db:
+            row = db.execute("SELECT payload FROM transfer_payloads WHERE transfer_id=?", (job_id,)).fetchone()
+        if not row:
+            return None
+        try:
+            return json.loads(gzip.decompress(row[0]).decode("utf-8"))
+        except (OSError, ValueError, EOFError):
+            return None
+
+    def delete_payload(self, job_id):
+        with self._connect() as db:
+            db.execute("DELETE FROM transfer_payloads WHERE transfer_id=?", (job_id,))
 
     def get(self, job_id):
         with self._connect() as db:

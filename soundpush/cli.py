@@ -12,8 +12,13 @@ from .engine.targets import TargetAuthError, TargetDirectoryIncompleteError
 
 
 def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
     load_dotenv()  # so CLI defaults can read .env; run_pass reloads per pass
-    opts = parse_args(argv)
+    if args and args[0] in {"admin", "bootstrap-admin"}:
+        from .admin_cli import main as admin_main
+
+        raise SystemExit(admin_main(args[1:] if args[0] == "admin" else args))
+    opts = parse_args(args)
     while True:
         try:
             run_pass(opts)

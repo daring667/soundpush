@@ -23,6 +23,7 @@ from pathlib import Path
 
 from ..engine import logs
 from ..engine.config import parse_interval
+from . import limits
 from .folders import writable_directory
 from .playlists import PlaylistService, provider_label
 
@@ -381,6 +382,10 @@ class PlaylistBackupStore:
             export_name
         ):
             raise ValueError("playlist export produced an unsafe snapshot filename")
+        try:
+            limits.enforce_storage_quota(self._dir, len(export.content))
+        except limits.StorageQuotaExceeded as exc:
+            raise ValueError(str(exc)) from exc
         destination = directory / export_name
         collision = 2
         while destination.exists():

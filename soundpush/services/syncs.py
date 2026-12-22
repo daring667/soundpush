@@ -22,6 +22,7 @@ from ..engine.config import (
     DEFAULT_SYNC_MODE, DEFAULT_SYNC_SOURCE,
 )
 from ..engine.targets import playlist_writes_for, provider_ids, target_class
+from . import limits
 from .playlist_links import PLAYLIST_LINK_HINT, PlaylistLinkError, parse_playlist_link
 from .settings import _open_private
 
@@ -329,6 +330,10 @@ def validate_sync_job(job, profiles=None):
     return job
 
 
+class SyncJobLimitError(ValueError):
+    """The per-user limit of saved sync jobs has been reached."""
+
+
 class SyncStore:
     """Named sync jobs persisted to data/syncs.json (owner-only)."""
 
@@ -394,9 +399,15 @@ class SyncStore:
 
     def upsert(self, job):
         validate_sync_job(job, self._profiles)
+        existing_jobs = self.list()
+        existing = next((j for j in existing_jobs if job.id and j.id == job.id), None)
         if not job.id:
             job.id = uuid.uuid4().hex[:8]
-        jobs = [j for j in self.list() if j.id != job.id]
+        if existing is None and len(existing_jobs) >= limits.max_sync_jobs():
+            raise SyncJobLimitError(
+                f"Sync job limit reached. Maximum is {limits.max_sync_jobs()} jobs per user."
+            )
+        jobs = [j for j in existing_jobs if j.id != job.id]
         jobs.append(job)
         self._save(jobs)
         return job

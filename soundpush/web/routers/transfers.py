@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 
 from ...providers import SUPPORTED_PROVIDER_SET
 from ...services.playlists import MAX_PLAYLIST_DESCRIPTION
-from ...services.transfers import TransferPreviewError
+from ...services.transfers import TransferLimitError, TransferPreviewError
 
 router = APIRouter()
 
@@ -64,19 +64,22 @@ async def start_transfer(request: Request, body: dict = Body(...)):
     public = body.get("dest_public", False)
     if not isinstance(public, bool):
         raise HTTPException(status_code=422, detail="dest_public must be true or false")
-    job = request.app.state.transfers.submit({
-        "source_account": body.get("source_account") or body["source_provider"],
-        "source_playlist_id": body["source_playlist_id"],
-        "dest_account": body.get("dest_account") or body["dest_provider"],
-        "dest_playlist_id": body.get("dest_playlist_id"),
-        "dest_name": body.get("dest_name", ""),
-        # None keeps the source playlist's own description.
-        "dest_description": description,
-        "dest_public": public,
-        # Off unless asked for: the repair costs many extra writes and only
-        # applies when a copied track predates tracks already on the destination.
-        "preserve_order": bool(body.get("preserve_order")),
-    })
+    try:
+        job = request.app.state.transfers.submit({
+            "source_account": body.get("source_account") or body["source_provider"],
+            "source_playlist_id": body["source_playlist_id"],
+            "dest_account": body.get("dest_account") or body["dest_provider"],
+            "dest_playlist_id": body.get("dest_playlist_id"),
+            "dest_name": body.get("dest_name", ""),
+            # None keeps the source playlist's own description.
+            "dest_description": description,
+            "dest_public": public,
+            # Off unless asked for: the repair costs many extra writes and only
+            # applies when a copied track predates tracks already on the destination.
+            "preserve_order": bool(body.get("preserve_order")),
+        })
+    except TransferLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     return JSONResponse({"job_id": job["id"]}, status_code=202)
 
 

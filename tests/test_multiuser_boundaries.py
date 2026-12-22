@@ -204,7 +204,13 @@ def test_admin_patch_role_wrong_type_is_422_not_500(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     with TestClient(app) as client:
-        admin = _register(client, "owner").json()["user"]
+        admin = app.state.user_store.create_admin("owner", "owner-admin-pass")
+        login = client.post(
+            "/api/auth/login",
+            headers={"X-SoundPush-Request": "1"},
+            json={"username": "owner", "password": "owner-admin-pass"},
+        )
+        assert login.status_code == 200
         for bad_role in ([], {}, 5, True):
             r = client.patch(
                 f"/api/admin/users/{admin['id']}",

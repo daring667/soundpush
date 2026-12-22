@@ -109,15 +109,26 @@ pnpm -C frontend exec playwright install chromium
   для старых тестов и установок, но в мультиюзере UI/API предлагает **только 4 сервиса**:
   `spotify`, `yandex`, `ytmusic`, `soundcloud` (`soundpush/providers.py: SUPPORTED_PROVIDERS`).
 - **Пользователи и сессии** (`services/users.py`):
-  - SQLite `users.db` в `data/` (WAL): таблицы `users`, `sessions`, `saved_tracks`.
+  - SQLite `users.db` в `data/` (WAL): таблицы `users`, `sessions`, `saved_tracks`,
+    `security_audit`.
   - Пароли — `scrypt` со случайной солью; токен сессии отдаётся в cookie `soundpush_session`
     (`HttpOnly`, `SameSite=Lax`, `Secure` при https), в БД хранится только SHA-256 хэш токена.
   - TTL сессии 30 дней, максимум 32 активные сессии на пользователя; scrypt выполняется в threadpool.
-  - Первый зарегистрированный пользователь получает роль `admin` в той же `BEGIN IMMEDIATE`
-    транзакции (гонка «первый = админ» закрыта), остальные — `user`.
+  - Публичная регистрация всегда создаёт `user` (в той же `BEGIN IMMEDIATE` транзакции),
+    лимит `SOUNDPUSH_MAX_USERS` (дефолт 50). Администратор создаётся только локально:
+    `python -m soundpush admin create --username owner` (пароль из prompt/stdin/
+    `SOUNDPUSH_ADMIN_PASSWORD`; `--data-dir` или `SOUNDPUSH_DATA_DIR`; в контейнере
+    `/app/.venv/bin/python -m soundpush admin create --username owner --data-dir /data`).
+    `UserStore.create_admin()` минует лимит регистрации.
   - `update_user()`/`delete_user()` защищают последнего активного администратора (`LastAdminError`),
     при блокировке удаляют все сессии; `get_session_user()` не пускает disabled-пользователей.
-  - Rate-limit в `UserAuth` (login 8/60с, register 10/300с, ограничение параллельных scrypt).
+  - Rate-limit в `UserAuth` по нескольким ключам: client IP (login 8/60с, register
+    10/300с), username/account (login 10/300с, register 5/300с), лимит параллельных scrypt.
+  - `security_audit` (`timestamp`, `actor_id`, `target_user_id`, `action`, `outcome`,
+    `request_id`) пишет успешные/неуспешные login/register/logout и admin-изменения
+    (`user.role_granted|role_revoked|disabled|enabled|renamed|deleted`), без payload/секретов;
+    retention `SOUNDPUSH_SECURITY_AUDIT_DAYS` (дефолт 90). `RequestSecurity` генерирует
+    `X-Request-ID`; `GET /api/admin/security-audit` (только admin) с фильтрами и пагинацией.
   - **WAL включается отдельным соединением до `BEGIN IMMEDIATE`** в `_init_schema()`: старый
     SQLite в production (Python 3.13) не даёт менять `journal_mode` внутри транзакции.
 - **Изоляция** (`web/workspaces.py`):
@@ -131,6 +142,22 @@ pnpm -C frontend exec playwright install chromium
     временно выставляет env одного профиля и сбрасывает `spotify_cookie` при смене профиля.
   - Фоновые планировщики пользователя стартуют внутри его workspace-контекста; при блокировке
     workspace останавливается (`shutdown`), при удалении — останавливается и каталог удаляется.
+- **Лимиты и квоты** (`services/limits.py`, env на момент вызова):
+  - `SOUNDPUSH_MAX_USERS` (50), `SOUNDPUSH_MAX_SYNC_JOBS` (50),
+    `SOUNDPUSH_MAX_ACTIVE_TRANSFERS` (5), `SOUNDPUSH_MAX_IMPORT_JOBS` (100),
+    `SOUNDPUSH_MAX_ACTIVE_IMPORTS` (10), `SOUNDPUSH_MAX_SAVED_TRACKS` (20000),
+    `SOUNDPUSH_WORKSPACE_QUOTA_MB` (512) / `SOUNDPUSH_WORKSPACE_QUOTA_BYTES`.
+  - Превышение: регистрация → 403, sync/transfer/import jobs → 429/422, квота storage →
+    507/ошибка сервиса; лимит треков библиотеки → 422.
+- **Устойчивость локальных данных** (`services/settings.py`, `services/private_files.py`,
+  `services/transfers.py`, `services/transfer_history.py`):
+  - `write_private_text`: tempfile + `fsync` + `os.replace` + fsync каталога, права `0600`.
+  - `SettingsStore`: read-modify-write под `_lock`/`_ENV_LOCK`, бэкап `settings.json.bak`,
+    карантин `settings.json.corrupt`, восстановление из бэкапа при повреждении JSON.
+  - `TransferService._jobs`: terminal jobs вычищаются по TTL (30 мин) и LRU (100), большие
+    `_source_tracks` снимаются с RAM-записи и лежат сжато/редактированно в `transfer_payloads`
+    до закрытия конфликтов; `resolve`/`apply_resolved` восстанавливаются из истории после
+    рестарта.
 - **Личная библиотека** (`routers/library.py`, `UserStore`):
   - `saved_tracks` с дедупликацией (`provider:track_id`, иначе `isrc`, иначе `title|artist`),
     провайдер только из 4 поддерживаемых или `manual`; поиск `q` через SQLite-функцию `CF`
@@ -161,6 +188,8 @@ pnpm -C frontend exec playwright install chromium
     workspace останавливается; при разблокировке при запущенном менеджере workspace стартует снова.
   - `DELETE /api/admin/users/{id}` — нельзя удалить себя (400); удаляет запись каскадом (sessions,
     saved_tracks) и удаляет workspace-каталог.
+  - `GET /api/admin/security-audit` — журнал безопасности (admin-only): фильтры `action`,
+    `outcome`, `actor_id`, `target_user_id`, `limit`/`offset`; записи без секретов.
   - `_account_summaries()`: `configured` определяется **только** через `Connector.has_credentials()`
     под `profiles.activate()`, не через `SettingsStore.load()` (он подмешивает `DEFAULT_SETTINGS`)
     и не по сырым `PROVIDER_KEYS` (там есть пути `_FILE_DEFAULTS` и несекретные режимы). Секреты в

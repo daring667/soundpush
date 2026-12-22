@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import re
 import secrets
 import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
+from . import limits
 from .private_files import owner_only
 from ..providers import SUPPORTED_PROVIDER_SET
 
@@ -21,6 +24,7 @@ MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 256
 MAX_USERNAME_LENGTH = 64
 MAX_DISPLAY_NAME_LENGTH = 80
+DEFAULT_SECURITY_AUDIT_DAYS = 90
 
 _USERNAME_RE = re.compile(r"^[\w.@+-]{2,64}$", re.UNICODE)
 
@@ -39,6 +43,10 @@ class LastAdminError(UserStoreError):
 
 class UserNotFoundError(UserStoreError):
     pass
+
+
+class RegistrationLimitError(UserStoreError):
+    """Open registration is closed because the user quota is full."""
 
 
 def _hash_password(password: str, salt: bytes) -> bytes:
@@ -234,6 +242,122 @@ class UserStore:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_saved_tracks_user_added ON saved_tracks(user_id, added_at DESC)"
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS security_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp REAL NOT NULL,
+                    actor_id TEXT,
+                    target_user_id TEXT,
+                    action TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    request_id TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_security_audit_ts ON security_audit(timestamp)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_security_audit_target ON security_audit(target_user_id, timestamp)"
+            )
+
+    # -- security audit --------------------------------------------------------
+
+    @staticmethod
+    def _audit_retention_days() -> int:
+        raw = os.getenv("SOUNDPUSH_SECURITY_AUDIT_DAYS", "").strip()
+        if raw.isdigit():
+            value = int(raw)
+            if value > 0:
+                return value
+        return DEFAULT_SECURITY_AUDIT_DAYS
+
+    def record_security_event(
+        self,
+        action: str,
+        outcome: str,
+        *,
+        actor_id: str | None = None,
+        target_user_id: str | None = None,
+        request_id: str = "",
+    ) -> None:
+        """Append one immutable security-relevant event (never request bodies or secrets)."""
+        clean_action = str(action)[:64]
+        clean_outcome = str(outcome)[:32]
+        clean_actor = str(actor_id)[:64] if actor_id else None
+        clean_target = str(target_user_id)[:64] if target_user_id else None
+        clean_request = str(request_id or "")[:64]
+        now = time.time()
+        cutoff = now - self._audit_retention_days() * 86400
+        with self._connect(immediate=True) as conn:
+            conn.execute(
+                "DELETE FROM security_audit WHERE timestamp < ?", (cutoff,)
+            )
+            conn.execute(
+                """
+                INSERT INTO security_audit
+                    (timestamp, actor_id, target_user_id, action, outcome, request_id)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (now, clean_actor, clean_target, clean_action, clean_outcome, clean_request),
+            )
+
+    @staticmethod
+    def _security_audit_dict(row: sqlite3.Row) -> dict:
+        return {
+            "id": row["id"],
+            "timestamp": datetime.fromtimestamp(float(row["timestamp"]), UTC).isoformat(),
+            "actor_id": row["actor_id"],
+            "target_user_id": row["target_user_id"],
+            "action": row["action"],
+            "outcome": row["outcome"],
+            "request_id": row["request_id"],
+        }
+
+    def list_security_audit(
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        action: str = "",
+        outcome: str = "",
+        actor_id: str = "",
+        target_user_id: str = "",
+    ) -> dict:
+        limit = max(1, min(int(limit), 500))
+        offset = max(0, int(offset))
+        where = []
+        params: list = []
+        for column, value in (
+            ("action", action),
+            ("outcome", outcome),
+            ("actor_id", actor_id),
+            ("target_user_id", target_user_id),
+        ):
+            clean = str(value or "").strip()
+            if clean:
+                where.append(f"{column} = ?")
+                params.append(clean)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        cutoff = time.time() - self._audit_retention_days() * 86400
+        with self._connect(immediate=True) as conn:
+            conn.execute("DELETE FROM security_audit WHERE timestamp < ?", (cutoff,))
+            total = int(
+                conn.execute(
+                    f"SELECT COUNT(*) AS c FROM security_audit{clause}", params
+                ).fetchone()["c"]
+            )
+            rows = conn.execute(
+                f"SELECT * FROM security_audit{clause} ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            ).fetchall()
+        return {
+            "entries": [self._security_audit_dict(row) for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
 
     # -- users -----------------------------------------------------------------
 
@@ -263,15 +387,49 @@ class UserStore:
             if existing is not None:
                 raise UsernameConflictError("That username is already taken.")
             total = int(conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"])
-            role = "admin" if total == 0 else "user"
+            if total >= limits.max_users():
+                raise RegistrationLimitError(
+                    "Registration is closed: this SoundPush instance has reached its user limit."
+                )
+            # Public registration never grants administrator access. The owner
+            # runs the explicit bootstrap command once for a fresh deployment.
             conn.execute(
                 """
                 INSERT INTO users (
                     id, username, display_name, password_salt, password_hash,
                     role, disabled, created_at, last_login_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, 'user', 0, ?, ?)
                 """,
-                (user_id, clean_user, clean_name, salt, pw_hash, role, now, now),
+                (user_id, clean_user, clean_name, salt, pw_hash, now, now),
+            )
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return _user_dict(row)
+
+    def create_admin(
+        self, username: str, password: str, *, display_name: str | None = None
+    ) -> dict:
+        """Create an administrator explicitly (CLI bootstrap, never public HTTP)."""
+        clean_user = _clean_username(username)
+        clean_pass = _clean_password(password)
+        clean_name = _clean_display_name(display_name, fallback=clean_user)
+        salt = secrets.token_bytes(16)
+        pw_hash = _hash_password(clean_pass, salt)
+        user_id = f"usr_{uuid.uuid4().hex[:12]}"
+        now = time.time()
+        with self._connect(immediate=True) as conn:
+            existing = conn.execute(
+                "SELECT 1 FROM users WHERE CF(username) = ?", (clean_user.casefold(),)
+            ).fetchone()
+            if existing is not None:
+                raise UsernameConflictError("That username is already taken.")
+            conn.execute(
+                """
+                INSERT INTO users (
+                    id, username, display_name, password_salt, password_hash,
+                    role, disabled, created_at, last_login_at
+                ) VALUES (?, ?, ?, ?, ?, 'admin', 0, ?, ?)
+                """,
+                (user_id, clean_user, clean_name, salt, pw_hash, now, now),
             )
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             return _user_dict(row)
@@ -522,6 +680,12 @@ class UserStore:
         added_rows = []
         skipped = 0
         with self._connect(immediate=True) as conn:
+            current_total = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS c FROM saved_tracks WHERE user_id = ?", (user_id,)
+                ).fetchone()["c"]
+            )
+            track_limit = limits.max_saved_tracks()
             for item in items:
                 if not isinstance(item, dict):
                     raise UserStoreError("Each track must be an object.")
@@ -561,6 +725,10 @@ class UserStore:
                 if existing is not None:
                     skipped += 1
                     continue
+                if current_total + len(added_rows) >= track_limit:
+                    raise UserStoreError(
+                        f"Saved-track limit reached. Maximum is {track_limit} tracks per user."
+                    )
                 pk = f"trk_{uuid.uuid4().hex[:16]}"
                 conn.execute(
                     """

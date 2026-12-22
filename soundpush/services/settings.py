@@ -12,11 +12,14 @@ wired in the app factory) makes wizard saves authoritative instead.
 """
 
 import json
+import logging
 import os
 import threading
 from pathlib import Path
 
-from .private_files import owner_only
+from .private_files import owner_only, write_private_text
+
+logger = logging.getLogger(__name__)
 
 
 # Provider adapters still inherit part of their runtime configuration through
@@ -64,11 +67,16 @@ class SettingsStore:
         self._dir.mkdir(parents=True, exist_ok=True)
         owner_only(self._dir, directory=True)
         self._json = self._dir / "settings.json"
+        self._backup = self._dir / "settings.json.bak"
+        self._corrupt_copy = self._dir / "settings.json.corrupt"
         self.env_path = str(self._dir / "app.env")
         self._project_env = project_env
         self._base_env = dict(base_env) if base_env is not None else None
         self._managed_env_keys = frozenset(managed_env_keys) if managed_env_keys is not None else None
         self._allowed_keys = None
+        self._lock = threading.RLock()
+        self.recovered_from_backup = False
+        self.corruption_detected = False
         self._data = self._read()
 
     @property
@@ -93,17 +101,64 @@ class SettingsStore:
         """Persistent application-data directory for sibling service caches."""
         return self._dir
 
-    def _read(self):
+    @staticmethod
+    def _read_file(path):
+        """Return (kind, payload) where kind is ok/missing/damaged/error."""
         try:
-            with open(self._json, encoding="utf-8") as f:
-                return json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
+            with open(path, encoding="utf-8") as f:
+                raw = json.load(f)
+        except FileNotFoundError:
+            return "missing", None
+        except json.JSONDecodeError as exc:
+            return "damaged", f"invalid JSON at line {exc.lineno} column {exc.colno}"
+        except (OSError, UnicodeDecodeError) as exc:
+            return "error", type(exc).__name__
+        if not isinstance(raw, dict):
+            return "damaged", "top-level JSON value is not an object"
+        return "ok", raw
+
+    def _read(self):
+        kind, data = self._read_file(self._json)
+        if kind == "ok":
+            return data
+        if kind == "missing":
             return {}
+        if kind == "error":
+            logger.error("Could not read settings file %s (%s); using defaults", self._json, data)
+            return {}
+        self.corruption_detected = True
+        logger.error(
+            "Settings file %s is corrupted (%s); preserving a copy and trying the last good backup",
+            self._json, data,
+        )
+        try:
+            raw_text = self._json.read_text(encoding="utf-8", errors="replace")
+            write_private_text(self._corrupt_copy, raw_text)
+        except OSError:
+            logger.exception("Could not preserve a copy of the corrupted settings file")
+        backup_kind, backup = self._read_file(self._backup)
+        if backup_kind == "ok":
+            self.recovered_from_backup = True
+            try:
+                write_private_text(self._json, json.dumps(backup, indent=2))
+            except OSError:
+                logger.exception("Could not restore settings from backup")
+            logger.warning("Recovered SoundPush settings from %s", self._backup)
+            return backup
+        # Without a usable backup, keep the quarantined copy and start clean
+        # so a later save can create a fresh valid settings.json.
+        try:
+            self._json.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Could not move the corrupted settings file aside")
+        logger.error("No valid backup found at %s; starting with empty settings", self._backup)
+        return {}
 
     def load(self):
-        data = dict(DEFAULT_SETTINGS)
-        data.update(self._values())
-        return data
+        with self._lock:
+            data = dict(DEFAULT_SETTINGS)
+            data.update(self._values())
+            return data
 
     def has_persisted_values(self):
         """True only when settings.json actually contained data.
@@ -112,32 +167,47 @@ class SettingsStore:
         distinguish "empty store" from "defaults only" must use this instead of
         truthiness of ``load()``.
         """
-        return bool(self._values())
+        with self._lock:
+            return bool(self._values())
 
     def get(self, key, default=None):
-        if key in self._values():
-            return self._data[key]
-        if default is not None:
-            return default
-        return DEFAULT_SETTINGS.get(key)
+        with self._lock:
+            if key in self._values():
+                return self._data[key]
+            if default is not None:
+                return default
+            return DEFAULT_SETTINGS.get(key)
+
+    def _write_json(self):
+        payload = json.dumps(self._data, indent=2)
+        try:
+            write_private_text(self._backup, payload)
+        except OSError:
+            logger.exception("Could not update the settings backup copy")
+        write_private_text(self._json, payload)
 
     def save(self, values):
         """Merge non-None `values`, persist json + env file, apply to os.environ."""
         if self._allowed_keys is not None and set(values) - self._allowed_keys:
             raise ValueError("Unsupported managed setting.")
-        self._data.update({k: v for k, v in values.items() if v is not None})
-        with _open_private(self._json) as f:
-            json.dump(self._data, f, indent=2)
-        self._render_env()
-        if self._project_env:
-            self.apply_to_env()
+        with self._lock, _ENV_LOCK:
+            # Read-modify-write is serialized in-process and refreshed from disk
+            # so two stores pointing at the same directory never drop each
+            # other's fields.  A half-written file can never be observed because
+            # both writes replace their target atomically.
+            current = self._read()
+            current.update({k: v for k, v in values.items() if v is not None})
+            self._data = current
+            self._write_json()
+            self._render_env()
+            if self._project_env:
+                self.apply_to_env()
 
     def _render_env(self):
         # Shell quote concatenation is not dotenv syntax. JSON double-quoted
         # strings keep embedded quotes/newlines within one physical assignment.
         lines = [f"{k}={json.dumps(str(v), ensure_ascii=False)}" for k, v in self._values().items() if _scalar(v)]
-        with _open_private(self.env_path) as f:
-            f.write("\n".join(lines) + "\n")
+        write_private_text(self.env_path, "\n".join(lines) + "\n")
 
     def apply_to_env(self):
         """Project scalar settings into the process env (engine reads os.getenv)."""
@@ -152,6 +222,8 @@ class SettingsStore:
                         os.environ.pop(k, None)
                 os.environ["SOUNDPUSH_DATA_DIR"] = str(self._dir)
                 os.environ["SOUNDPUSH_ENV_FILE"] = self.env_path
-            for k, v in self._values().items():
+            with self._lock:
+                items = list(self._values().items())
+            for k, v in items:
                 if _scalar(v):
                     os.environ[k] = str(v)

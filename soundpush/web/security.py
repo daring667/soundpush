@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import secrets
 import socket
 from urllib.parse import urlsplit
 
@@ -89,11 +90,14 @@ class RequestSecurity:
         auth_request = path.startswith("/api/auth/")
         docs_ui = path.rstrip("/") in _DOC_UI_PATHS
         original_send = send
+        request_id = secrets.token_hex(12)
+        scope.setdefault("state", {})["request_id"] = request_id
 
         async def secure_send(message):
             if message["type"] == "http.response.start":
                 message = dict(message)
                 policies = dict(RESPONSE_HEADERS)
+                policies[b"x-request-id"] = request_id.encode("ascii")
                 if protected or auth_request:
                     policies[b"cache-control"] = b"no-store"
                 message["headers"] = [

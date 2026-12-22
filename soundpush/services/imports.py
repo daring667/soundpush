@@ -27,6 +27,7 @@ from ..engine.targets import (
     build_one, is_peer, supports_playlist_writes, target_class, target_provider, writable_target, ytmusic,
 )
 from ..engine.targets.base import TargetAuthError, TargetTransientError, _normalize
+from . import limits
 from .import_matching import ImportMatcher
 from .import_musicbrainz import MusicBrainzImportLookup
 from .import_models import (
@@ -289,6 +290,30 @@ class ImportService:
             raise ImportServiceError("destination_playlist_id is required when appending")
         return mode
 
+    def _check_storage_quota(self, extra_bytes: int = 0) -> None:
+        if self._settings is None:
+            return
+        try:
+            limits.enforce_storage_quota(self._settings.data_dir, extra_bytes)
+        except limits.StorageQuotaExceeded as exc:
+            raise ImportServiceError(str(exc)) from exc
+
+    def _check_job_quota(self, conn) -> None:
+        rows = conn.execute(
+            "SELECT status, COUNT(*) AS c FROM playlist_import GROUP BY status"
+        ).fetchall()
+        total = sum(int(row[1]) for row in rows)
+        active_statuses = {"parsing", "matching", "ready", "creating", "paused"}
+        active = sum(int(row[1]) for row in rows if str(row[0]) in active_statuses)
+        if total >= limits.max_import_jobs():
+            raise ImportServiceError(
+                f"Import job limit reached. Maximum is {limits.max_import_jobs()} saved jobs."
+            )
+        if active >= limits.max_active_imports():
+            raise ImportServiceError(
+                f"Too many active import jobs. Maximum is {limits.max_active_imports()} at once."
+            )
+
     def _create_job_record(
         self,
         *,
@@ -356,6 +381,7 @@ class ImportService:
         }
 
         def write(conn):
+            self._check_job_quota(conn)
             self.archive.create_import_job(conn, job_data)
             self.archive.add_import_tracks(conn, _track_rows(job_id, result))
             if result.warnings:
@@ -376,6 +402,7 @@ class ImportService:
 
     async def create_text_import(self, request: CreateTextImportRequest) -> ImportJob:
         """Parse pasted text and create an import job."""
+        self._check_storage_quota(len(str(request.text or "").encode("utf-8")))
         try:
             result = await asyncio.to_thread(parse_text, request.text)
         except ValueError as exc:
@@ -400,6 +427,7 @@ class ImportService:
         """Parse an uploaded file and create an import job."""
         if isinstance(request, dict):
             request = CreateFileImportRequest(**request)
+        self._check_storage_quota(len(file_content or b""))
         try:
             result = await asyncio.to_thread(parse_file, file_content, filename)
         except ValueError as exc:
@@ -422,6 +450,7 @@ class ImportService:
         URL imports already have structured metadata from the source provider, so
         matching starts immediately after the job is persisted.
         """
+        self._check_storage_quota()
         source_account = self._account(request.source_account)
         destination_account = self._account(request.destination_account)
         source_provider = self._provider_of(source_account)
