@@ -79,7 +79,8 @@ PROVIDER_KEYS = {
         "LASTFM_SESSION_KEY", "LASTFM_CACHE_FILE",
         "LASTFM_AUTH_PENDING", "LASTFM_SESSION_APP_KEY", "LASTFM_BROWSER_SESSION_FILE",
     },
-    "soundcloud": {"SOUNDCLOUD_TOKEN_FILE", "SOUNDCLOUD_CACHE_FILE",
+    "soundcloud": {"SOUNDCLOUD_CLIENT_ID", "SOUNDCLOUD_CLIENT_SECRET",
+                   "SOUNDCLOUD_TOKEN_FILE", "SOUNDCLOUD_CACHE_FILE",
                    "SOUNDCLOUD_WEB_SESSION_FILE", "SOUNDCLOUD_PREFER_BROWSER"},
     "jellyfin": {"JELLYFIN_URL", "JELLYFIN_API_KEY", "JELLYFIN_USER_ID", "JELLYFIN_CACHE_FILE"},
     "listenbrainz": {"LISTENBRAINZ_USER", "LISTENBRAINZ_TOKEN", "LISTENBRAINZ_CACHE_FILE"},
@@ -108,7 +109,7 @@ SHARED_DEPLOYMENT_KEYS = {
     }),
     "yandex": frozenset({"YANDEX_OAUTH_CLIENT_ID", "YANDEX_OAUTH_CLIENT_SECRET"}),
     "ytmusic": frozenset({"YTMUSIC_OAUTH_CLIENT_ID", "YTMUSIC_OAUTH_CLIENT_SECRET"}),
-    "soundcloud": frozenset(),
+    "soundcloud": frozenset({"SOUNDCLOUD_CLIENT_ID", "SOUNDCLOUD_CLIENT_SECRET"}),
 }
 
 _FILE_DEFAULTS = {
@@ -206,6 +207,13 @@ class ProfileSettings:
         # shadow that update.
         if self.profile.is_default:
             values.update(self._fallback_values())
+        else:
+            # Server-configured OAuth applications are deployment defaults for
+            # every profile, including custom ones. They are never persisted
+            # into the listener's settings.json.
+            for key, value in self._shared_defaults().items():
+                if not values.get(key):
+                    values[key] = value
         return values
 
     def get(self, key, default=None):
@@ -214,9 +222,16 @@ class ProfileSettings:
             if key in fallback:
                 value = fallback[key]
                 return value if value not in (None, "") else default
+            value = self._local.get(key)
+            if value not in (None, ""):
+                return value
+            return default
         value = self._local.get(key)
         if value not in (None, ""):
             return value
+        shared = self._shared_defaults()
+        if key in shared and shared[key] not in (None, ""):
+            return shared[key]
         return default
 
     def save(self, values):
@@ -240,10 +255,33 @@ class ProfileSettings:
             for key, value in self.environment().items():
                 os.environ[key] = str(value)
 
+    def _shared_defaults(self):
+        """Deployment-level OAuth application config shared by every profile.
+
+        Personal grants (tokens, cookies, token-file paths) are deliberately not
+        in ``SHARED_DEPLOYMENT_KEYS`` and therefore can never bleed in here.
+        """
+        keys = SHARED_DEPLOYMENT_KEYS.get(self.profile.provider, frozenset()) & PROVIDER_KEYS[self.profile.provider]
+        if not keys:
+            return {}
+        base = getattr(self._profiles, "_base_environment", {}) or {}
+        return {
+            key: str(base[key]) for key in keys
+            if key in base and base[key] not in (None, "")
+        }
+
     def environment(self, *, fallback=None):
         values = self._local.load()
         if self.profile.is_default:
             values.update(self._fallback_values() if fallback is None else fallback)
+        else:
+            shared = self._shared_defaults()
+            if fallback:
+                keys = SHARED_DEPLOYMENT_KEYS.get(self.profile.provider, frozenset())
+                shared.update({key: fallback[key] for key in keys if key in fallback and key not in shared})
+            for key, value in shared.items():
+                if not values.get(key):
+                    values[key] = value
         if getattr(self._profiles, "_isolated_env", False) or not self.profile.is_default or self.profile.provider in {"soundcloud", "anghami"}:
             root = self.data_dir
             for key, filename in _FILE_DEFAULTS.get(self.profile.provider, {}).items():
@@ -413,8 +451,16 @@ class AccountProfileStore:
         if profile is None:
             raise KeyError(f"unknown account profile: {identity}")
         keys = PROVIDER_KEYS[profile.provider]
-        fallback = {key: value for key, value in self._base_environment.items() if key in keys}
-        fallback.update({key: value for key, value in self.settings.load().items() if key in keys})
+        base_fallback = {key: value for key, value in self._base_environment.items() if key in keys}
+        root_fallback = {key: value for key, value in self.settings.load().items() if key in keys}
+        if profile.is_default:
+            fallback = base_fallback
+            fallback.update(root_fallback)
+        else:
+            shared_keys = SHARED_DEPLOYMENT_KEYS.get(profile.provider, frozenset())
+            fallback = {key: value for key, value in root_fallback.items() if key in shared_keys}
+            fallback.update({key: value for key, value in base_fallback.items()
+                             if key in shared_keys and key not in fallback})
         values = self.settings_for(profile.id).environment(fallback=fallback)
         return {key: str(value) for key, value in values.items() if key in keys and value is not None}
 

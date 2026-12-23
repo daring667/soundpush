@@ -196,6 +196,7 @@ def test_jellyfin_unconfigured_then_submit(tmp_path, monkeypatch):
 def test_spotify_begin_redirect_returns_url(tmp_path, monkeypatch):
     c = _conn("spotify", tmp_path)
     assert c.status().state == "unconfigured"
+    c._store.save({"SPOTIFY_CLIENT_ID": "client", "SPOTIFY_CLIENT_SECRET": "secret"})
 
     class FakeOAuth:
         def get_authorize_url(self):

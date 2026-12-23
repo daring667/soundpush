@@ -10,7 +10,7 @@ import os
 import tempfile
 
 from ...ytmusic_auth import browser_session_alive, oauth_token_path
-from .base import ConnStatus, Connector, DeviceCode, Field
+from .base import ConnStatus, Connector, ConnectorError, DeviceCode, Field
 
 
 class YTMusicConnector(Connector):
@@ -28,12 +28,61 @@ class YTMusicConnector(Connector):
         return oauth_token_path(self._store.get("YTMUSIC_AUTH_FILE"))
 
     def _creds(self):
+        client_id = self._store.get("YTMUSIC_OAUTH_CLIENT_ID")
+        client_secret = self._store.get("YTMUSIC_OAUTH_CLIENT_SECRET")
+        if not (client_id and client_secret):
+            raise ConnectorError(
+                "config_missing",
+                "YouTube Music OAuth client is not configured on the server. "
+                "Ask the administrator to set YTMUSIC_OAUTH_CLIENT_ID and YTMUSIC_OAUTH_CLIENT_SECRET.",
+            )
         from ytmusicapi.auth.oauth import OAuthCredentials
 
-        return OAuthCredentials(
-            client_id=self._store.get("YTMUSIC_OAUTH_CLIENT_ID"),
-            client_secret=self._store.get("YTMUSIC_OAUTH_CLIENT_SECRET"),
-        )
+        return OAuthCredentials(client_id=client_id, client_secret=client_secret)
+
+    @staticmethod
+    def _classify_exception(exc):
+        import requests
+        from ytmusicapi.auth.oauth.exceptions import BadOAuthClient, UnauthorizedOAuthClient
+
+        if isinstance(exc, ConnectorError):
+            return exc.error_code
+        if isinstance(exc, (BadOAuthClient, UnauthorizedOAuthClient)):
+            return "config_invalid"
+        if isinstance(exc, requests.RequestException):
+            return "provider_unavailable"
+        text = str(exc).lower()
+        if "429" in text or "rate limit" in text or "too many requests" in text:
+            return "rate_limited"
+        return "provider_unavailable"
+
+    @staticmethod
+    def _preflight(access_token):
+        """Verify the new grant with a minimal Data API read before storing it."""
+        import requests
+
+        try:
+            response = requests.get(
+                "https://www.googleapis.com/youtube/v3/playlists",
+                params={"part": "snippet", "mine": "true", "maxResults": 1},
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=20,
+            )
+        except requests.RequestException:
+            return "provider_unavailable", "Could not reach Google to verify YouTube Music access."
+        status = response.status_code
+        if 200 <= status < 300:
+            return None
+        if status == 401:
+            return "expired_token", "Google rejected the new YouTube Music token (401). Connect again."
+        if status == 403:
+            return ("access_denied", "Google denied YouTube Music access (403). If the OAuth app is in "
+                    "Testing mode, add this account under Test users and make sure YouTube Data API v3 is enabled.")
+        if status == 429:
+            return "rate_limited", "Google rate-limited the YouTube Music check. Wait a moment and try again."
+        if status >= 500:
+            return "provider_unavailable", f"Google returned HTTP {status} while verifying YouTube Music."
+        return "provider_unavailable", f"YouTube Music verification failed with HTTP {status}."
 
     def _browser_path(self):
         return (os.getenv("YTMUSIC_BROWSER_AUTH") or self._store.get("YTMUSIC_BROWSER_AUTH")
@@ -119,18 +168,27 @@ class YTMusicConnector(Connector):
         return self.status()
 
     def begin_device(self) -> DeviceCode:
+        creds = self._creds()
         try:
-            code = self._creds().get_code()
+            code = creds.get_code()
+        except ConnectorError:
+            raise
         except Exception as exc:
             from ytmusicapi.auth.oauth.exceptions import BadOAuthClient, UnauthorizedOAuthClient
 
             if isinstance(exc, (BadOAuthClient, UnauthorizedOAuthClient)):
-                raise ValueError(
+                raise ConnectorError(
+                    "config_invalid",
                     "Google rejected this OAuth client. Check that the client ID and secret belong "
                     "to the same 'TVs and Limited Input devices' OAuth client and that YouTube Data "
-                    "API v3 is enabled in the project."
+                    "API v3 is enabled in the project.",
                 ) from exc
-            raise
+            code = self._classify_exception(exc)
+            if code == "rate_limited":
+                raise ConnectorError(code, "Google rate-limited YouTube Music authorization. Wait a moment and try again.") from exc
+            raise ConnectorError(
+                code, f"Could not start YouTube Music authorization ({type(exc).__name__})."
+            ) from exc
         return DeviceCode(
             user_code=code["user_code"],
             verification_url=code["verification_url"],
@@ -141,11 +199,29 @@ class YTMusicConnector(Connector):
     def poll_device(self, dc: DeviceCode) -> ConnStatus:
         from ytmusicapi.auth.oauth import RefreshingToken
 
-        creds = self._creds()
+        try:
+            creds = self._creds()
+        except ConnectorError as exc:
+            return ConnStatus("error", str(exc), error_code=exc.error_code)
         try:
             raw = creds.token_from_code(dc.device_code)
         except Exception as e:
-            return ConnStatus("unconfigured", f"waiting for authorization ({type(e).__name__})")
+            code = self._classify_exception(e)
+            if code == "config_invalid":
+                return ConnStatus(
+                    "error",
+                    "Google rejected this OAuth client. Check the client ID, secret and that "
+                    "YouTube Data API v3 is enabled.",
+                    error_code=code,
+                )
+            if code == "rate_limited":
+                return ConnStatus(
+                    "error", "Google rate-limited authorization polling. Wait a moment and try again.",
+                    error_code=code,
+                )
+            return ConnStatus(
+                "error", f"YouTube Music authorization failed ({type(e).__name__})", error_code=code
+            )
         # Before the user authorizes, token_from_code returns an error dict
         # (e.g. {"error": "authorization_pending"}) instead of raising. Building a
         # RefreshingToken from that 500s the poll — which stops the UI's poll loop
@@ -159,8 +235,34 @@ class YTMusicConnector(Connector):
                     "error",
                     "Google denied access (access_denied). If the OAuth app is in Testing mode, "
                     "add this Google account under Test users on the OAuth consent screen, then try again.",
+                    error_code="access_denied",
                 )
-            return ConnStatus("error", f"YouTube Music authorization failed ({detail})")
+            if detail == "expired_token":
+                return ConnStatus(
+                    "error",
+                    f"YouTube Music authorization failed ({detail})",
+                    error_code="expired_token",
+                )
+            if detail in {"invalid_client", "unauthorized_client"}:
+                return ConnStatus(
+                    "error",
+                    f"YouTube Music authorization failed ({detail})",
+                    error_code="config_invalid",
+                )
+            if detail in {"rate_limit_exceeded", "too_many_requests"}:
+                return ConnStatus(
+                    "error",
+                    f"YouTube Music authorization failed ({detail})",
+                    error_code="rate_limited",
+                )
+            return ConnStatus(
+                "error", f"YouTube Music authorization failed ({detail})",
+                error_code="provider_unavailable",
+            )
+        preflight = self._preflight(raw.get("access_token") or "")
+        if preflight is not None:
+            code, detail = preflight
+            return ConnStatus("error", detail, error_code=code)
         params = set(inspect.signature(RefreshingToken.__init__).parameters) - {"self", "credentials", "_local_cache"}
         token = RefreshingToken(credentials=creds, **{k: v for k, v in raw.items() if k in params})
         path = self._auth_file()

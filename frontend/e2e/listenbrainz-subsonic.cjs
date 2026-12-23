@@ -339,7 +339,7 @@ async function main() {
     const cloudDialog = page.getByRole('dialog')
     await cloudDialog.getByText(base + '/oauth/soundcloud/callback', { exact: true }).waitFor()
     assert.equal(await cloudDialog.locator('input[type="password"]').count(), 0)
-    assert.equal(await cloudDialog.getByRole('button', { name: 'Save and continue' }).isEnabled(), true)
+    assert.equal(await cloudDialog.getByRole('button', { name: 'Connect', exact: true }).isEnabled(), true)
     await cloudDialog.getByText('No-quota mode', { exact: true }).click()
     await cloudDialog.getByText('/me/library/all', { exact: true }).waitFor()
     const browserRequest = "curl 'https://api-v2.soundcloud.com/me/library/all?client_id=mock-app' -H 'authorization: OAuth mock-token'"
@@ -355,7 +355,7 @@ async function main() {
     await cloudDialog.getByText('No-quota mode is on.', { exact: true }).waitFor()
     await cloudDialog.getByRole('button', { name: 'Refresh browser session' }).waitFor()
     await cloudDialog.getByRole('button', { name: 'Switch back to OAuth' }).click()
-    await cloudDialog.getByRole('button', { name: 'Save and continue' }).waitFor()
+    await cloudDialog.getByRole('button', { name: 'Connect', exact: true }).waitFor()
     await page.keyboard.press('Escape')
     await cloudDialog.waitFor({ state: 'hidden' })
     for (const [name, provider, hint] of guideSteps) {

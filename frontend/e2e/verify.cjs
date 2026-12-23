@@ -2317,7 +2317,7 @@ async function main() {
         .locator('xpath=ancestor::div[contains(@class,"rounded-card")][1]')
         .getByRole('button', { name: 'Connect', exact: true })
         .click()
-      await page.getByRole('dialog').getByRole('button', { name: 'Save and continue', exact: true }).click()
+      await page.getByRole('dialog').getByRole('button', { name: 'Connect', exact: true }).click()
       await page.waitForSelector('text=Open the sign-in page')
       await checkOverflow(page, `ConnectWizard device step @ ${width}`, results)
       await shot(page, `connect-wizard-device-${width}`)
@@ -2460,7 +2460,7 @@ async function main() {
       const spotifyLinkTarget = await spotifyLink.getAttribute('target')
       const spotifyCopy = await spotifyDialog.innerText()
       const spotifyLinkOk = spotifyLinkHref === 'https://open.spotify.com' && spotifyLinkTarget === '_blank'
-      const keylessCopyOk = spotifyCopy.includes('No developer app, API key, or Premium account is required')
+      const keylessCopyOk = spotifyCopy.includes('No developer app or API key is required. The cookie is checked immediately when you connect.')
       await spotifyDialog.getByLabel('sp_dc cookie').fill('mock-sensitive-cookie')
       await spotifyDialog.getByRole('button', { name: 'Connect', exact: true }).click()
       const directConnected = await spotifyDialog.getByRole('status')

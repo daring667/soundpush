@@ -126,7 +126,9 @@ def test_oauth_profiles_share_a_callback_and_keep_rotating_tokens_isolated(
         assert query["code_challenge"] == [challenge.decode().rstrip("=")]
         assert form["redirect_uri"] == uri
         assert form["client_secret"] == "app-secret"
-        assert client.get(uri, params=callback).status_code == 400
+        # A replayed callback is idempotent: it shows the result without a
+        # second token exchange.
+        assert client.get(uri, params=callback).status_code == 200
         accounts = {row["id"]: row for row in client.get("/api/accounts").json()}
         assert accounts["profile_default_soundcloud"]["state"] == "unconfigured"
         assert accounts[other.id]["authorization_pending"] is False

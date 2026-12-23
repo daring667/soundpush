@@ -1,5 +1,5 @@
 import { t, useTranslation } from '@/i18n'
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { LuPlus } from 'react-icons/lu'
 
 import { api, errorMessage } from '@/api'
@@ -48,6 +48,50 @@ export default function Accounts() {
   const [setup, setSetup] = useState<Account | null>(null)
   const [addError, setAddError] = useState<string | null>(null)
   const [updating, setUpdating] = useState<string[]>([])
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const activeConnections = (accounts ?? []).filter(
+    (account) => account.connection && ['pending', 'awaiting_user', 'exchanging'].includes(account.connection.state),
+  )
+
+  // Live account_connection events + a short fallback poll while any handshake
+  // is active. Refreshing on visibilitychange resumes a handshake after the
+  // phone returns from the system browser tab.
+  useEffect(() => {
+    let debounce: number | undefined
+    const triggerRefresh = () => {
+      if (debounce !== undefined) window.clearTimeout(debounce)
+      debounce = window.setTimeout(() => void refresh(), 250)
+    }
+    const source = new EventSource('/events')
+    source.onmessage = (event: MessageEvent<string>) => {
+      try {
+        const parsed = JSON.parse(event.data) as { kind?: string }
+        if (parsed.kind === 'account_connection') triggerRefresh()
+      } catch {
+        // Ignore malformed keep-alive/other event payloads.
+      }
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') triggerRefresh()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      source.close()
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (debounce !== undefined) window.clearTimeout(debounce)
+    }
+  }, [refresh])
+
+  const hasActiveConnection = activeConnections.length > 0
+  useEffect(() => {
+    if (!hasActiveConnection) return
+    const poll = window.setInterval(() => { void refresh() }, 3000)
+    const tick = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => {
+      window.clearInterval(poll)
+      window.clearInterval(tick)
+    }
+  }, [hasActiveConnection, refresh])
   const recentPasses = [status?.last, ...(status?.jobs ?? []).map((job) => job.last)]
     .filter((pass) => pass != null)
     .sort((a, b) => (b.started_at ?? 0) - (a.started_at ?? 0))
@@ -129,6 +173,32 @@ export default function Accounts() {
         />
       </Card>
       {addError && <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">{t("Could not add profile: {{addError}}", { addError: addError })}</p>}
+
+      {activeConnections.length > 0 && (
+        <div role="status" className="flex flex-col gap-1.5 rounded-control border border-border bg-info-soft px-3.5 py-3 text-sm text-text-2">
+          <p className="font-medium text-text">{t("Connection awaiting confirmation")}</p>
+          {activeConnections.map((account) => {
+            const connection = account.connection
+            if (!connection) return null
+            const remaining = connection.expires_at
+              ? Math.max(0, Math.ceil(connection.expires_at - nowMs / 1000))
+              : (connection.remaining_seconds ?? 0)
+            const minutes = Math.floor(remaining / 60)
+            const seconds = String(remaining % 60).padStart(2, '0')
+            return (
+              <p key={account.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                <span className="font-medium text-text">{account.name}</span>
+                {connection.user_code && (
+                  <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[12px] font-semibold text-text" dir="ltr">
+                    {connection.user_code}
+                  </code>
+                )}
+                <span className="text-text-3">{t("Open the account card to resume or cancel. Expires in {{time}}", { time: `${minutes}:${seconds}` })}</span>
+              </p>
+            )
+          })}
+        </div>
+      )}
 
       {error && <p className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">{t("Could not load accounts: {{error}}", { error: error })}</p>}
 

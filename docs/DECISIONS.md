@@ -69,3 +69,51 @@ Short records of decisions that change SoundPush's architecture.
     Administrators read events through `GET /api/admin/security-audit`.
 - **Consequences:** secrets and request payloads never enter the security audit;
   existing databases gain the audit table on startup without migration steps.
+
+## ADR-004: Resumable Connection Center (Stage 1)
+
+- **Status:** accepted (2026-12-23)
+- **Context:** Connection attempts lived in process memory, so a page reload,
+  second device, or container restart lost an in-progress OAuth/device flow.
+  Errors surfaced as generic 500s, and YouTube Music/SoundCloud required each
+  user to supply OAuth app credentials. The authentication/observability plan
+  (`../docs/PLAN_AUTH_AND_OBSERVABILITY.md`, Stage 1) asks for resumable,
+  typed, privacy-preserving connections.
+- **Decision:**
+  - `ConnectionAttempts` persists attempts in per-user SQLite
+    (`data/users/<id>/connection_attempts.db`, legacy `data/connection_attempts.db`)
+    with WAL enabled before transactions, a 15-minute TTL, 24-hour retention,
+    one active attempt per profile, and at most 16 active attempts per user.
+    Duplicate callbacks/polls are idempotent and return the current state
+    without re-exchanging tokens.
+  - Existing `/api/accounts/{id}/connect|poll` routes keep working and gain
+    `attempt_id`, `state`, `expires_at`, `qr_svg` and `connection` summary on
+    `GET /api/accounts`. New routes:
+    `GET /api/accounts/{id}/connections/{attempt_id}`,
+    `POST .../cancel`, `GET .../qr` (locally generated SVG, no third-party QR
+    service). Connection responses send `Cache-Control: no-store` and
+    `Referrer-Policy: no-referrer`; secrets and server-managed fields stay out
+    of responses.
+  - YTMusic and SoundCloud OAuth app credentials come from the server
+    environment (`YTMUSIC_OAUTH_CLIENT_ID/SECRET`, `SOUNDCLOUD_CLIENT_ID/SECRET`)
+    and are injected into every profile (default and custom) without being
+    written to user settings. Missing credentials yield `config_missing`, not
+    500.
+  - YTMusic runs a Data API v3 preflight before storing tokens, so a provider
+    rejection cannot leave an account marked connected. SoundCloud validates
+    its session and reports browser verification as
+    `provider_verification_required`; Spotify validates cookies immediately.
+  - Typed error codes (`config_missing`, `config_invalid`, `access_denied`,
+    `expired_token`, `attempt_expired`, `provider_verification_required`,
+    `rate_limited`, `provider_unavailable`, `internal`) map to explicit HTTP
+    statuses and an `error_id` for support. `EventBus` publishes
+    `account_connection` events for SSE (`/events`).
+  - The frontend restores active attempts from `account.connection`, polls by
+    `attempt_id` (with `visibilitychange` resume), shows QR/code/timer/cancel/
+    retry and typed errors, and warns on `needs_reauth`. All new copy is
+    translated into 16 locales.
+- **Consequences:** All provider connect failures are surfaced as typed
+  responses rather than unhandled 500s. Tokens/device codes remain server-side
+  and are redacted from details; rate limits guard poll frequency. Stage 2
+  (structured error log and admin UI) can build on the `error_id` and event
+  correlation already emitted here.

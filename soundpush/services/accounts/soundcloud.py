@@ -9,13 +9,15 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ...soundcloud import (
-    AUTHORIZE, TOKEN_FILENAME, SoundCloud, SoundCloudAuthError, SoundCloudError, read_private, write_private,
+    AUTHORIZE, TOKEN_FILENAME, SoundCloud, SoundCloudAuthError, SoundCloudError, SoundCloudTransient,
+    read_private, write_private,
 )
 from ...soundcloud_renewal import parse_page_request
 from ...soundcloud_web import (
-    BROWSER_SESSION_LOCK, WEB_SESSION_FILENAME, SoundCloudWeb, browser_mode, parse_browser_request,
+    BROWSER_SESSION_LOCK, WEB_SESSION_FILENAME, BrowserVerificationRequired, SoundCloudWeb, browser_mode,
+    parse_browser_request,
 )
-from .base import ConnStatus, Connector
+from .base import ConnStatus, Connector, ConnectorError
 
 CAPABILITIES = frozenset({"library_read", "library_write"})
 _PENDING_LIFETIME = 600
@@ -75,13 +77,23 @@ class SoundCloudConnector(Connector):
             with BROWSER_SESSION_LOCK:
                 current_id = read_private(self._web_file).get("user_id") if self.browser_active else None
                 if current_id and current_id != user_id:
-                    return ConnStatus("error", "That browser request belongs to a different SoundCloud account")
+                    return ConnStatus(
+                        "error", "That browser request belongs to a different SoundCloud account",
+                        error_code="access_denied",
+                    )
                 write_private(self._web_file, {**session, "user_id": user_id, "captured_at": time.time()})
                 self._store.save({"SOUNDCLOUD_PREFER_BROWSER": "1"})
+        except BrowserVerificationRequired as exc:
+            return ConnStatus("error", str(exc), error_code="provider_verification_required")
+        except SoundCloudTransient as exc:
+            return ConnStatus(
+                "error", str(exc),
+                error_code="rate_limited" if getattr(exc, "retry_after", None) else "provider_unavailable",
+            )
         except (SoundCloudError, ValueError) as exc:
-            return ConnStatus("error", str(exc))
+            return ConnStatus("error", str(exc), error_code="access_denied")
         except OSError:
-            return ConnStatus("error", "Could not save the SoundCloud browser session")
+            return ConnStatus("error", "Could not save the SoundCloud browser session", error_code="internal")
         return self._web_status(profile)
 
     def _clear_browser(self):
@@ -106,16 +118,29 @@ class SoundCloudConnector(Connector):
     def _web_status(profile):
         return ConnStatus("connected", profile["username"], capabilities=CAPABILITIES)
 
+    @staticmethod
+    def _transient_code(exc):
+        return "rate_limited" if getattr(exc, "retry_after", None) else "provider_unavailable"
+
     def status(self):
         if self.browser_active:
             try:
                 return self._web_status(SoundCloudWeb(session_file=self._web_file).profile())
+            except BrowserVerificationRequired as exc:
+                return ConnStatus(
+                    "error", str(exc), error_code="provider_verification_required"
+                )
             except SoundCloudAuthError as exc:
-                return ConnStatus("expired", str(exc))
+                return ConnStatus("expired", str(exc), error_code="expired_token")
+            except SoundCloudTransient as exc:
+                return ConnStatus("error", str(exc), error_code=self._transient_code(exc))
             except SoundCloudError as exc:
-                return ConnStatus("error", str(exc))
+                return ConnStatus("error", str(exc), error_code="internal")
         if not (os.getenv("SOUNDCLOUD_CLIENT_ID") and os.getenv("SOUNDCLOUD_CLIENT_SECRET")):
-            return ConnStatus("unconfigured", "Configure the SoundCloud application on the server")
+            return ConnStatus(
+                "unconfigured", "Configure the SoundCloud application on the server",
+                error_code="config_missing",
+            )
         try:
             api = SoundCloud(self._token_file)
             if not api.configured():
@@ -123,16 +148,24 @@ class SoundCloudConnector(Connector):
             profile = api.request("GET", "/me")
             username = profile.get("username") if isinstance(profile, dict) else None
             if not username:
-                return ConnStatus("error", "SoundCloud returned no account profile")
+                return ConnStatus("error", "SoundCloud returned no account profile", error_code="provider_unavailable")
+        except BrowserVerificationRequired as exc:
+            return ConnStatus("error", str(exc), error_code="provider_verification_required")
+        except SoundCloudAuthError as exc:
+            return ConnStatus("expired", str(exc), error_code="expired_token")
+        except SoundCloudTransient as exc:
+            return ConnStatus("error", str(exc), error_code=self._transient_code(exc))
         except SoundCloudError as exc:
-            return ConnStatus("expired", str(exc))
+            return ConnStatus("error", str(exc), error_code="internal")
         return ConnStatus("connected", username, capabilities=CAPABILITIES)
 
     def begin_redirect(self, redirect_uri, *, state=None):
         try:
             api = SoundCloud(self._token_file)
         except RuntimeError as exc:
-            raise ValueError("Configure the SoundCloud application on the server first") from exc
+            raise ConnectorError(
+                "config_missing", "Configure the SoundCloud application on the server first"
+            ) from exc
         state = state or f"{self._store.profile.id}.{secrets.token_urlsafe(32)}"
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
@@ -152,20 +185,37 @@ class SoundCloudConnector(Connector):
         pending = read_private(self._pending_file)
         if (not state.isascii() or not secrets.compare_digest(state, pending.get("state", ""))
                 or pending.get("expires_at", 0) <= time.time()):
-            return ConnStatus("error", "SoundCloud authorization is invalid or expired")
+            return ConnStatus(
+                "error", "SoundCloud authorization is invalid or expired", error_code="attempt_expired"
+            )
         # Consume the state before exchanging the one-time code. Keep the
         # attempt pending on failure so UI polling cannot accept an old session.
         write_private(self._pending_file, {"expires_at": pending["expires_at"]})
+        error = query.get("error", [""])[0]
+        if error:
+            code = "access_denied" if error in {"access_denied", "user_denied"} else "provider_unavailable"
+            return ConnStatus("error", f"SoundCloud returned '{error}' — nothing was authorized.", error_code=code)
         code = query.get("code", [""])[0]
         if not code:
-            return ConnStatus("error", "SoundCloud authorization was not completed")
+            return ConnStatus("error", "SoundCloud authorization was not completed", error_code="access_denied")
         try:
             api = SoundCloud(self._token_file)
             if api.app_key != pending["app_key"]:
-                return ConnStatus("error", "The SoundCloud application changed. Connect again.")
+                return ConnStatus(
+                    "error", "The SoundCloud application changed. Connect again.",
+                    error_code="config_invalid",
+                )
             profile = api.authorize(code, pending["verifier"], pending["uri"])
+        except BrowserVerificationRequired as exc:
+            return ConnStatus("error", str(exc), error_code="provider_verification_required")
+        except SoundCloudTransient as exc:
+            return ConnStatus("error", str(exc), error_code=self._transient_code(exc))
+        except SoundCloudAuthError as exc:
+            return ConnStatus("error", str(exc), error_code="expired_token")
+        except SoundCloudError as exc:
+            return ConnStatus("error", str(exc), error_code="provider_unavailable")
         except RuntimeError as exc:
-            return ConnStatus("error", str(exc))
+            return ConnStatus("error", str(exc), error_code="config_missing")
         self._pending_file.unlink(missing_ok=True)
         if self.browser_active:
             self._clear_browser()

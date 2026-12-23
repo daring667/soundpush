@@ -123,7 +123,7 @@ class UserWorkspace:
             sync=self.sync,
             profiles=self.account_profiles,
         )
-        self.connection_attempts = ConnectionAttempts()
+        self.connection_attempts = ConnectionAttempts(self.data_dir)
         self._started = False
         self._history_task: asyncio.Task | None = None
 
@@ -132,6 +132,7 @@ class UserWorkspace:
             return
         self._started = True
         self.bus.bind_loop(asyncio.get_running_loop())
+        await asyncio.to_thread(self.connection_attempts.expire_stale)
         self.transfers.recover_history()
         await self.sync.start()
         await self.playlist_backups.start()
@@ -141,6 +142,7 @@ class UserWorkspace:
         async def prune_loop() -> None:
             while True:
                 await asyncio.to_thread(self.activity_history.prune)
+                await asyncio.to_thread(self.connection_attempts.expire_stale)
                 await asyncio.sleep(3600)
 
         self._history_task = asyncio.create_task(prune_loop())
@@ -264,6 +266,7 @@ class WorkspaceManager:
             ws = self._workspaces.pop(user_id, None)
         if ws is not None:
             await ws.shutdown()
+            ws.connection_attempts.close()
         target = (self.users_root / user_id).resolve()
         if target.parent == self.users_root and target.exists():
             await asyncio.to_thread(shutil.rmtree, target, True)

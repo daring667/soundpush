@@ -6,27 +6,52 @@ profile so existing clients and OAuth callbacks keep working.
 """
 
 import html
+import logging
 import os
 import re
 import secrets
-from dataclasses import asdict
+import time
+from dataclasses import asdict, replace
 from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, Body, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from ...engine.logs import Event
 from ...engine.targets import is_peer, target_class
 from ...engine.targets import supports_playlists as targets_supports_playlists
 from ...services.accounts import CONNECTORS
-from ...services.accounts.base import FULL_PEER_CAPABILITIES, ConnStatus, DeviceCode
+from ...services.accounts.base import FULL_PEER_CAPABILITIES, ConnStatus, ConnectorError, DeviceCode
 from ...services.account_profiles import ProfileLabelConflict
 from ...diagnostics import redact_text
 from ...soundcloud_web import BROWSER_VERIFICATION_MESSAGE
-from ..connection_attempts import COOKIE, TTL, with_query
+from ..connection_attempts import COOKIE, TTL, PollTooSoon, with_query
 from ..profile_auth import COOKIE as OWNER_COOKIE
+from ..qr import qr_svg
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+_NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+_ERROR_STATUS = {
+    "config_missing": 503,
+    "config_invalid": 422,
+    "access_denied": 403,
+    "expired_token": 410,
+    "attempt_expired": 410,
+    "provider_verification_required": 409,
+    "rate_limited": 429,
+    "provider_unavailable": 502,
+    "internal": 500,
+}
+# Deployment-configured OAuth applications are not user-editable wizard inputs;
+# the server environment is their source of truth.
+_SERVER_MANAGED_FIELDS = {
+    "ytmusic": {"YTMUSIC_OAUTH_CLIENT_ID", "YTMUSIC_OAUTH_CLIENT_SECRET"},
+    "soundcloud": {"SOUNDCLOUD_CLIENT_ID", "SOUNDCLOUD_CLIENT_SECRET"},
+}
+_UNSET = object()
 
 _CAPABILITY_KEYS = ("library_read", "library_write", "public_playlist_read",
                     "favorites_write")
@@ -116,11 +141,165 @@ def _source_capable(provider):
 
 
 def _status_values(provider, status):
-    return {
+    values = {
         "state": status.state,
         "detail": redact_text(status.detail),
         "capabilities": _capabilities(provider, status),
     }
+    if status.error_code:
+        values["error_code"] = status.error_code
+    if status.error_id:
+        values["error_id"] = status.error_id
+    return values
+
+
+def _status_with_error_id(provider, status):
+    """Attach a searchable error id to a failed connector status."""
+    if status.state not in {"error", "expired"}:
+        return status
+    code = status.error_code or ("expired_token" if status.state == "expired" else "internal")
+    if status.error_id:
+        return replace(status, error_code=code)
+    error_id = secrets.token_hex(6)
+    detail = redact_text(status.detail)
+    logger.warning(
+        "connection error error_id=%s provider=%s code=%s detail=%s",
+        error_id, provider, code, detail,
+    )
+    return replace(status, error_code=code, error_id=error_id, detail=detail)
+
+
+def _error_response(code, message, *, status_code=None, retry_after=None, error_id=None, extra=None):
+    error_id = error_id or secrets.token_hex(6)
+    clean = redact_text(str(message or ""))
+    logger.warning(
+        "connection error error_id=%s code=%s detail=%s", error_id, code, clean,
+    )
+    headers = dict(_NO_STORE)
+    if retry_after is not None:
+        headers["Retry-After"] = str(max(1, int(retry_after)))
+    payload = {
+        "detail": clean,
+        "error_code": code,
+        "error_detail": clean,
+        "error_id": error_id,
+    }
+    if extra:
+        payload.update(extra)
+    return JSONResponse(
+        payload,
+        status_code=status_code if status_code is not None else _ERROR_STATUS.get(code, 400),
+        headers=headers,
+    )
+
+
+def _failure_from_exception(exc, *, default_code="internal"):
+    code = getattr(exc, "error_code", None)
+    if not code:
+        import requests
+
+        if isinstance(exc, requests.RequestException):
+            code = "provider_unavailable"
+        elif isinstance(exc, ValueError):
+            code = "config_invalid"
+        else:
+            code = default_code
+    detail = str(exc)
+    if code == "internal" and not detail:
+        detail = f"Unexpected connection error ({type(exc).__name__})"
+    return _error_response(code, detail)
+
+
+def _publish_connection(request, profile, view, event):
+    """Notify same-user tabs (SSE) about a connection state transition."""
+    data = {
+        "event": event,
+        "attempt_id": view.get("attempt_id"),
+        "profile_id": profile.id,
+        "provider": profile.provider,
+        "kind": view.get("kind"),
+        "state": view.get("state"),
+        "expires_at": view.get("expires_at"),
+        "remaining_seconds": view.get("remaining_seconds"),
+    }
+    for key in ("user_code", "verification_url", "error_code", "error_detail", "error_id", "detail"):
+        value = view.get(key)
+        if value is not None:
+            data[key] = redact_text(value) if isinstance(value, str) else value
+    connector = CONNECTORS.get(profile.provider)
+    name = connector.name if connector else profile.provider
+    message = f"{name}: connection {view.get('state')}"
+    try:
+        request.app.state.bus.publish(
+            Event(time.time(), "account_connection", "account", message, data)
+        )
+    except Exception:
+        # Event delivery is best-effort; it must never break a connection call.
+        pass
+
+
+def _publish_attempt(request, profile, nonce, event):
+    try:
+        view = request.app.state.connection_attempts.get_status(
+            nonce, profile=profile.id, owner_session=_owner_session(request)
+        )
+    except Exception:
+        return
+    _publish_connection(request, profile, view, event)
+
+
+def _attempt_view(request, profile, nonce, *, owner_session, browser=None):
+    view = request.app.state.connection_attempts.get_status(
+        nonce, profile=profile.id, owner_session=owner_session, browser=browser
+    )
+    if isinstance(view.get("capabilities"), list):
+        view["capabilities"] = _capabilities(
+            profile.provider,
+            ConnStatus("connected", capabilities=frozenset(view["capabilities"])),
+        )
+    return view
+
+
+def _attempt_to_conn_status(profile, view):
+    state = view.get("state")
+    payload_detail = view.get("detail") or ""
+    if state == "connected":
+        caps = view.get("capabilities")
+        status = ConnStatus(
+            "connected", payload_detail or "authorized",
+            frozenset(caps) if isinstance(caps, (list, tuple, set, frozenset)) else None,
+        )
+    elif state == "failed":
+        status = ConnStatus(
+            "error", view.get("error_detail") or payload_detail or "Connection failed.",
+            error_code=view.get("error_code"), error_id=view.get("error_id"),
+        )
+    elif state == "expired":
+        status = ConnStatus(
+            "expired", view.get("error_detail") or "The connection attempt expired. Start again.",
+            error_code=view.get("error_code") or "attempt_expired", error_id=view.get("error_id"),
+        )
+    elif state == "cancelled":
+        status = ConnStatus(
+            "error", view.get("error_detail") or "The connection attempt was cancelled.",
+            error_code=view.get("error_code") or "attempt_expired", error_id=view.get("error_id"),
+        )
+    else:
+        status = ConnStatus("unconfigured", "waiting for authorization")
+    return _status_with_error_id(profile.provider, status)
+
+
+def _attempt_status_values(profile, view):
+    status = _attempt_to_conn_status(profile, view)
+    values = _status_values(profile.provider, status)
+    state = view.get("state")
+    values.update({
+        "attempt_id": view.get("attempt_id"),
+        "attempt_state": state,
+        "expires_at": view.get("expires_at"),
+        "remaining_seconds": view.get("remaining_seconds"),
+    })
+    return values
 
 
 def _redirect_uri(request: Request, account_id: str) -> str:
@@ -161,12 +340,12 @@ def _redirect_uri(request: Request, account_id: str) -> str:
     return base + f"/oauth/{account_id}/callback"
 
 
-def _status_payload(request, profile):
+def _status_payload(request, profile, connection=_UNSET):
     profiles = request.app.state.account_profiles
     connector = _conn(request, profile.id)
     store = profiles.settings_for(profile.id)
     with profiles.activate(profile.id):
-        status = connector.status()
+        status = _status_with_error_id(profile.provider, connector.status())
         status_values = _status_values(profile.provider, status)
         supports_playlists = _supports_playlists(profile.provider)
         source_capable = _source_capable(profile.provider)
@@ -178,7 +357,10 @@ def _status_payload(request, profile):
         editable_details = _editable_details(profile.provider)
         authorization_pending = connector.authorization_pending
         fields = []
+        hidden = _SERVER_MANAGED_FIELDS.get(profile.provider, set())
         for field in connector.setup_fields:
+            if field.key in hidden:
+                continue
             data = asdict(field)
             current = store.get(field.key) or ""
             data["value"] = "" if field.secret else current
@@ -193,10 +375,19 @@ def _status_payload(request, profile):
                     profile.id, browser_metadata.get("browser_session_updated_at"),
                 )):
             browser_metadata["browser_verification_warning"] = BROWSER_VERIFICATION_MESSAGE
+    hidden = _SERVER_MANAGED_FIELDS.get(profile.provider, set())
+    server_configured = any(store.get(key) for key in hidden)
     visible = profile.show_in_accounts
     if visible is None:
         visible = (not profile.is_default or profile.label != provider_name or status.state != "unconfigured"
-                   or authorization_pending or any(field["configured"] for field in fields))
+                   or authorization_pending or server_configured
+                   or any(field["configured"] for field in fields))
+    if connection is _UNSET:
+        try:
+            summary = request.app.state.connection_attempts.summary_for_profiles([profile.id])
+        except Exception:
+            summary = {}
+        connection = summary.get(profile.id)
     return {
         "id": profile.id,
         "provider": profile.provider,
@@ -218,6 +409,8 @@ def _status_payload(request, profile):
         "editable_details": editable_details,
         "callback_url": _callback_url(request, profile, connector),
         "authorization_pending": authorization_pending,
+        "connection": connection,
+        **({"needs_reauth": True} if status.state == "expired" else {}),
         **({"browser_mode": connector.browser_active} if profile.provider in {"soundcloud", "lastfm", "qqmusic"} else {}),
         **browser_metadata,
         **({"playlist_browser": playlist_browser} if playlist_browser else {}),
@@ -249,9 +442,17 @@ def _callback_url(request, profile, connector):
 
 @router.get("/api/accounts")
 def list_accounts(request: Request):
+    profiles = request.app.state.account_profiles
+    rows = profiles.list()
+    try:
+        summary = request.app.state.connection_attempts.summary_for_profiles(
+            [profile.id for profile in rows]
+        )
+    except Exception:
+        summary = {}
     return [
-        _status_payload(request, profile)
-        for profile in request.app.state.account_profiles.list()
+        _status_payload(request, profile, connection=summary.get(profile.id))
+        for profile in rows
     ]
 
 
@@ -311,20 +512,21 @@ def save_config(account_id: str, request: Request, values: dict = Body(...)):
 @router.post("/api/accounts/{account_id}/connect")
 def connect(account_id: str, request: Request, body: dict | None = Body(default=None)):
     profile = _profile(request, account_id)
-    request.app.state.connection_attempts.invalidate(profile.id)
+    attempts = request.app.state.connection_attempts
+    attempts.invalidate(profile.id)
     profiles = request.app.state.account_profiles
     connector = _conn(request, profile.id)
+    owner_session = _owner_session(request)
     with profiles.activate(profile.id):
         # These wizards can submit a direct connection over an older OAuth setup.
         if profile.provider in {"lastfm", "anghami"} and body is not None:
-            status = connector.submit(body)
+            status = _status_with_error_id(profile.provider, connector.submit(body))
             return {"kind": "token_paste", **_status_values(profile.provider, status)}
         if connector.auth_kind == "oauth_redirect":
             # Deterministic defaults keep the provider callback registered by
             # existing installations even when the new UI addresses them by
             # profile id. SoundCloud uses its shared registered callback path.
             uri = _redirect_uri(request, _callback_id(profile))
-            owner_session = _owner_session(request)
             callback = urlsplit(uri)
             frontend = urlsplit(str(request.base_url))
             if owner_session is not None and (
@@ -336,10 +538,10 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
                     status_code=400,
                     detail=f"Open SoundPush at {callback.scheme}://{callback.netloc} and sign in there before connecting this account.",
                 )
-            attempts = request.app.state.connection_attempts
             nonce = attempts.begin(
                 profile.id, "redirect", include_profile=profile.provider == "soundcloud",
-                redirect_uri=uri, owner_session=owner_session,
+                provider=profile.provider, redirect_uri=uri, owner_session=owner_session,
+                state="pending",
             )
             try:
                 if profile.provider == "soundcloud":
@@ -352,13 +554,29 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
                     attempts.configure(nonce, code_verifier=verifier)
                 else:
                     url = with_query(connector.begin_redirect(uri), state=nonce)
-                attempts.configure(nonce, url=url)
-            except ValueError as exc:
-                attempts.invalidate(profile.id)
-                raise HTTPException(status_code=422, detail=redact_text(exc)) from exc
-            except Exception:
-                attempts.invalidate(profile.id)
-                raise
+                attempts.configure(nonce, url=url, state="awaiting_user")
+            except Exception as exc:
+                code = getattr(exc, "error_code", None)
+                if not code:
+                    code = ("config_missing" if isinstance(exc, RuntimeError)
+                            else "config_invalid" if isinstance(exc, ValueError)
+                            else "internal")
+                error_id = secrets.token_hex(6)
+                clean = redact_text(str(exc))
+                logger.warning(
+                    "connection error error_id=%s provider=%s code=%s detail=%s",
+                    error_id, profile.provider, code, clean,
+                )
+                try:
+                    attempts.finish(
+                        nonce, "failed", error_code=code, error_detail=clean, error_id=error_id
+                    )
+                except Exception:
+                    pass
+                _publish_attempt(request, profile, nonce, "failed")
+                return _error_response(code, str(exc), error_id=error_id)
+            view = _attempt_view(request, profile, nonce, owner_session=owner_session)
+            _publish_connection(request, profile, view, "awaiting_user")
             # The start bridge sets the browser cookie on the callback origin,
             # including when localhost UI callbacks use 127.0.0.1.
             start_uri = uri.rsplit("/callback", 1)[0] + "/start"
@@ -366,19 +584,36 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
                 "kind": "redirect",
                 "url": with_query(start_uri, attempt=nonce),
                 "redirect_uri": uri,
-            }, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+                "attempt_id": nonce,
+                "state": "awaiting_user",
+                "expires_at": view.get("expires_at"),
+                "remaining_seconds": view.get("remaining_seconds"),
+            }, headers=_NO_STORE)
         if connector.auth_kind == "oauth_device":
             try:
                 code = connector.begin_device()
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=redact_text(exc)) from exc
+            except Exception as exc:
+                return _failure_from_exception(exc)
             browser = request.cookies.get(COOKIE) or secrets.token_urlsafe(32)
-            request.app.state.connection_attempts.begin(
-                profile.id, "device", browser=browser, owner_session=_owner_session(request), **asdict(code))
-            response = JSONResponse({"kind": "device", **asdict(code)})
+            nonce = attempts.begin(
+                profile.id, "device", provider=profile.provider, state="awaiting_user",
+                browser=browser, owner_session=owner_session, **asdict(code),
+            )
+            view = _attempt_view(request, profile, nonce, owner_session=owner_session, browser=browser)
+            _publish_connection(request, profile, view, "awaiting_user")
+            response = JSONResponse({
+                "kind": "device",
+                **asdict(code),
+                "attempt_id": nonce,
+                "state": "awaiting_user",
+                "expires_at": view.get("expires_at"),
+                "remaining_seconds": view.get("remaining_seconds"),
+                "qr_svg": qr_svg(code.verification_url),
+            }, headers=_NO_STORE)
             _browser_cookie(response, browser, request.url.scheme == "https")
             return response
         status = connector.submit(body or {})
+    status = _status_with_error_id(profile.provider, status)
     return {"kind": connector.auth_kind, **_status_values(profile.provider, status)}
 
 
@@ -398,6 +633,32 @@ def _redirect_profile(request: Request, account_id: str, state: str):
     return _profile(request, account_id)
 
 
+def _attempt_error_code(message):
+    low = str(message or "").lower()
+    if "different" in low or "belongs to another" in low:
+        return "access_denied"
+    return "attempt_expired"
+
+
+def _status_page(profile, status, *, status_code=200):
+    connector = CONNECTORS.get(profile.provider)
+    provider_name = connector.name if connector else profile.provider
+    name = provider_name if profile.label == provider_name else f"{provider_name} · {profile.label}"
+    detail = redact_text(status.detail or "")
+    extra = ""
+    if getattr(status, "error_code", None):
+        extra += f"<p>Error code: {html.escape(str(status.error_code))}</p>"
+    if getattr(status, "error_id", None):
+        extra += f"<p>Error ID: {html.escape(str(status.error_id))}</p>"
+    body = (
+        f"<body style='font-family:system-ui;padding:2rem'>"
+        f"<h2>{html.escape(name)}: {html.escape(status.state)}</h2>"
+        f"<p>{html.escape(detail)}</p>{extra}"
+        f"<p>You can close this tab and return to the app.</p></body>"
+    )
+    return HTMLResponse(body, status_code=status_code, headers=_NO_STORE)
+
+
 @router.get("/oauth/{account_id}/start")
 def oauth_start(account_id: str, request: Request, attempt: str):
     profile = _redirect_profile(request, account_id, attempt)
@@ -408,7 +669,7 @@ def oauth_start(account_id: str, request: Request, attempt: str):
         if pending["kind"] != "redirect":
             raise ValueError("Not a redirect authorization.")
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _error_response("attempt_expired", str(exc), status_code=400)
     response = RedirectResponse(pending["url"], status_code=303)
     _browser_cookie(response, browser, urlsplit(pending["redirect_uri"]).scheme == "https")
     return response
@@ -419,18 +680,28 @@ def oauth_callback(account_id: str, request: Request):
     state = request.query_params.get("state", "")
     profile = _redirect_profile(request, account_id, state)
     profiles = request.app.state.account_profiles
+    attempts = request.app.state.connection_attempts
     connector = _conn(request, profile.id)
+    owner_session = _owner_session(request)
+    browser = request.cookies.get(COOKIE, "")
     try:
-        pending = request.app.state.connection_attempts.get(
+        pending = attempts.get(
             state, profile.id,
-            browser=request.cookies.get(COOKIE, ""), owner_session=_owner_session(request), consume=True)
+            browser=browser, owner_session=owner_session, consume=True,
+        )
     except ValueError as exc:
-        return HTMLResponse(html.escape(str(exc)), status_code=400,
-                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        return HTMLResponse(html.escape(str(exc)), status_code=400, headers=_NO_STORE)
+    if not pending.get("claimed"):
+        # Idempotent replay or concurrent completion: show the current state
+        # without exchanging the provider code a second time.
+        status = _attempt_to_conn_status(profile, pending)
+        return _status_page(profile, status)
     error = request.query_params.get("error")
     if error and profile.provider != "soundcloud":
+        code = "access_denied" if error in {"access_denied", "user_denied"} else "provider_unavailable"
         status = ConnStatus(
-            "error", f"{connector.name} returned '{error}' — nothing was authorized."
+            "error", f"{connector.name} returned '{error}' — nothing was authorized.",
+            error_code=code,
         )
     else:
         try:
@@ -440,29 +711,93 @@ def oauth_callback(account_id: str, request: Request):
                     params.update(code_verifier=pending["code_verifier"], redirect_uri=pending["redirect_uri"])
                 status = connector.complete_redirect(params)
         except Exception as exc:
-            status = ConnStatus("error", f"could not finish authorization ({redact_text(exc)})")
-    return HTMLResponse(
-        f"<body style='font-family:system-ui;padding:2rem'>"
-        f"<h2>{html.escape(profiles.display_name(profile.id, connector.name))}: "
-        f"{html.escape(status.state)}</h2>"
-        f"<p>{html.escape(redact_text(status.detail or ''))}</p>"
-        f"<p>You can close this tab and return to the app.</p></body>",
-        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
-    )
+            code = getattr(exc, "error_code", None) or (
+                "provider_unavailable" if "Request" in type(exc).__name__ else "internal"
+            )
+            status = ConnStatus(
+                "error", f"could not finish authorization ({redact_text(exc)})", error_code=code
+            )
+    status = _status_with_error_id(profile.provider, status)
+    if status.state == "connected":
+        attempts.finish(
+            pending["nonce"], "connected", detail=status.detail,
+            capabilities=status.capabilities,
+        )
+    elif status.state == "expired":
+        attempts.finish(
+            pending["nonce"], "expired",
+            error_code=status.error_code or "attempt_expired",
+            error_detail=status.detail, error_id=status.error_id,
+        )
+    else:
+        attempts.finish(
+            pending["nonce"], "failed",
+            error_code=status.error_code or "internal",
+            error_detail=status.detail, detail=status.detail,
+            error_id=status.error_id,
+        )
+    view = _attempt_view(request, profile, pending["nonce"], owner_session=owner_session)
+    _publish_connection(request, profile, view, view.get("state") or "updated")
+    return _status_page(profile, _attempt_to_conn_status(profile, view))
 
 
 @router.post("/api/accounts/{account_id}/poll")
 async def poll(account_id: str, request: Request, body: dict = Body(...)):
     profile = _profile(request, account_id)
-    try:
-        nonce, pending = request.app.state.connection_attempts.device(
-            profile.id, request.cookies.get(COOKIE, ""), str(body.get("device_code") or ""),
-            owner_session=_owner_session(request))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    code = DeviceCode(pending["user_code"], pending["verification_url"],
-                      pending["device_code"], pending["interval"])
+    attempts = request.app.state.connection_attempts
     profiles = request.app.state.account_profiles
+    owner_session = _owner_session(request)
+    browser = request.cookies.get(COOKIE, "")
+    device_code = str(body.get("device_code") or "")
+    attempt_id = str(body.get("attempt_id") or "")
+    try:
+        if attempt_id:
+            view = attempts.get_status(
+                attempt_id, profile=profile.id, owner_session=owner_session,
+                browser=browser or None,
+            )
+            if view.get("kind") != "device":
+                raise ValueError("Device authorization is missing or belongs to another browser. Connect again.")
+        elif device_code:
+            nonce, _pending = attempts.device(
+                profile.id, browser, device_code, owner_session=owner_session
+            )
+            view = attempts.get_status(
+                nonce, profile=profile.id, owner_session=owner_session, browser=browser
+            )
+        else:
+            raise ValueError("Device authorization is missing or belongs to another browser. Connect again.")
+    except ValueError as exc:
+        return _error_response(
+            _attempt_error_code(str(exc)), str(exc), status_code=400
+        )
+    nonce = view["attempt_id"]
+    if view["state"] not in {"pending", "awaiting_user", "exchanging"}:
+        return JSONResponse(_attempt_status_values(profile, view), headers=_NO_STORE)
+    if view["state"] == "exchanging":
+        status = ConnStatus("unconfigured", "waiting for authorization (exchanging)")
+        values = _status_values(profile.provider, status)
+        values.update({
+            "attempt_id": nonce, "attempt_state": view["state"],
+            "expires_at": view["expires_at"], "remaining_seconds": view["remaining_seconds"],
+        })
+        return JSONResponse(values, headers=_NO_STORE)
+    try:
+        polled = attempts.begin_poll(nonce, interval=float(view.get("interval") or 5))
+    except PollTooSoon as exc:
+        return _error_response(
+            "rate_limited", str(exc), status_code=429,
+            retry_after=exc.retry_after, extra={"retry_after": exc.retry_after},
+        )
+    if polled["state"] not in {"pending", "awaiting_user", "exchanging"}:
+        return JSONResponse(_attempt_status_values(profile, polled), headers=_NO_STORE)
+    attempts.configure(nonce, state="exchanging")
+    code = DeviceCode(
+        polled.get("user_code") or view.get("user_code") or "",
+        polled.get("verification_url") or view.get("verification_url") or "",
+        polled.get("device_code") or device_code,
+        int(polled.get("interval") or view.get("interval") or 5),
+    )
 
     def _poll_blocking():
         # Both profile activation (a threading RLock + process env switch) and
@@ -471,10 +806,103 @@ async def poll(account_id: str, request: Request, body: dict = Body(...)):
         with profiles.activate(profile.id):
             return _conn(request, profile.id).poll_device(code)
 
-    status = await run_in_threadpool(_poll_blocking)
-    if status.state in {"connected", "error", "expired"}:
-        request.app.state.connection_attempts.invalidate(profile.id)
-    return _status_values(profile.provider, status)
+    try:
+        status = await run_in_threadpool(_poll_blocking)
+    except Exception as exc:
+        code_err = getattr(exc, "error_code", None)
+        if not code_err:
+            code_err = "provider_unavailable" if "Request" in type(exc).__name__ else "internal"
+        status = ConnStatus(
+            "error", f"could not poll authorization ({type(exc).__name__})", error_code=code_err
+        )
+    status = _status_with_error_id(profile.provider, status)
+    if status.state == "connected":
+        attempts.finish(
+            nonce, "connected", detail=status.detail, capabilities=status.capabilities
+        )
+        view = attempts.get_status(
+            nonce, profile=profile.id, owner_session=owner_session, browser=browser
+        )
+        _publish_connection(request, profile, view, "connected")
+        return JSONResponse(_attempt_status_values(profile, view), headers=_NO_STORE)
+    if status.state in {"error", "expired"}:
+        attempts.finish(
+            nonce, "expired" if status.state == "expired" else "failed",
+            error_code=status.error_code or ("expired_token" if status.state == "expired" else "internal"),
+            error_detail=status.detail, detail=status.detail, error_id=status.error_id,
+        )
+        view = attempts.get_status(
+            nonce, profile=profile.id, owner_session=owner_session, browser=browser
+        )
+        _publish_connection(request, profile, view, view.get("state") or "failed")
+        return JSONResponse(_attempt_status_values(profile, view), headers=_NO_STORE)
+    attempts.configure(nonce, state="awaiting_user")
+    view = attempts.get_status(
+        nonce, profile=profile.id, owner_session=owner_session, browser=browser
+    )
+    values = _status_values(profile.provider, status)
+    values.update({
+        "attempt_id": nonce, "attempt_state": view.get("state"),
+        "expires_at": view.get("expires_at"), "remaining_seconds": view.get("remaining_seconds"),
+    })
+    return JSONResponse(values, headers=_NO_STORE)
+
+
+@router.get("/api/accounts/{account_id}/connections/{attempt_id}")
+def connection_status(account_id: str, request: Request, attempt_id: str):
+    profile = _profile(request, account_id)
+    try:
+        view = _attempt_view(
+            request, profile, attempt_id, owner_session=_owner_session(request), browser=None
+        )
+    except ValueError as exc:
+        return _error_response(
+            _attempt_error_code(str(exc)), str(exc), status_code=400
+        )
+    return JSONResponse(view, headers=_NO_STORE)
+
+
+@router.post("/api/accounts/{account_id}/connections/{attempt_id}/cancel")
+def cancel_connection(account_id: str, request: Request, attempt_id: str):
+    profile = _profile(request, account_id)
+    attempts = request.app.state.connection_attempts
+    try:
+        view = attempts.cancel(
+            attempt_id, profile=profile.id, owner_session=_owner_session(request)
+        )
+    except ValueError as exc:
+        return _error_response(
+            _attempt_error_code(str(exc)), str(exc), status_code=400
+        )
+    if isinstance(view.get("capabilities"), list):
+        view["capabilities"] = _capabilities(
+            profile.provider,
+            ConnStatus("connected", capabilities=frozenset(view["capabilities"])),
+        )
+    _publish_connection(request, profile, view, "cancelled")
+    return JSONResponse(view, headers=_NO_STORE)
+
+
+@router.get("/api/accounts/{account_id}/connections/{attempt_id}/qr")
+def connection_qr(account_id: str, request: Request, attempt_id: str):
+    profile = _profile(request, account_id)
+    try:
+        view = request.app.state.connection_attempts.get_status(
+            attempt_id, profile=profile.id, owner_session=_owner_session(request)
+        )
+    except ValueError as exc:
+        return _error_response(
+            _attempt_error_code(str(exc)), str(exc), status_code=400
+        )
+    verification_url = view.get("verification_url")
+    if view.get("kind") != "device" or not verification_url:
+        return JSONResponse(
+            {"detail": "QR code is not available for this connection attempt."},
+            status_code=404, headers=_NO_STORE,
+        )
+    return Response(
+        content=qr_svg(verification_url), media_type="image/svg+xml", headers=_NO_STORE
+    )
 
 
 @router.post("/api/accounts/{account_id}/disconnect")

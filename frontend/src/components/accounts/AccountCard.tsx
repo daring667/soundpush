@@ -73,6 +73,8 @@ export function AccountCard({ account, updating, onChanged }: {
   const [error, setError] = useState<string | null>(null)
 
   const isConnected = account.state === 'connected' || account.state === 'expired'
+  const activeConnection = account.connection && ['pending', 'awaiting_user', 'exchanging'].includes(account.connection.state)
+    ? account.connection : null
   const capabilities = capabilitiesOf(account)
   const catalogOnly = capabilities.public_playlist_read && !capabilities.library_read
   const logoId = serviceLogoId(account.provider)
@@ -158,6 +160,27 @@ export function AccountCard({ account, updating, onChanged }: {
         : account.auth_kind === 'public_link'
           ? t("Use public playlists as sources for sync and transfers. No developer key or sign-in is needed.")
           : SERVICE_BLURBS[account.provider] ?? ''}</p>
+
+      {activeConnection && (
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-control bg-info-soft px-3 py-2 text-xs leading-relaxed text-text-2">
+          <Spinner className="size-3.5 shrink-0" />
+          <span>{t("Connection awaiting confirmation")}</span>
+          {activeConnection.user_code && (
+            <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[12px] font-semibold text-text" dir="ltr">
+              {activeConnection.user_code}
+            </code>
+          )}
+          <Button size="sm" variant="secondary" className="ms-auto" disabled={updating} onClick={() => setWizardOpen(true)}>
+            {t("Resume")}
+          </Button>
+        </div>
+      )}
+
+      {account.needs_reauth && (
+        <p role="status" className="rounded-control bg-warning-soft px-3.5 py-2.5 text-[12.5px] leading-relaxed text-warning">
+          {t("Your session has expired. Reconnect to continue syncing this account.")}
+        </p>
+      )}
 
       {editingLabel && (
         <div className="flex items-end gap-2">

@@ -89,6 +89,46 @@ export interface Account {
   /** Operations granted by the current credentials. Optional only so a cached
    * account payload from an older SoundPush release can be upgraded safely. */
   capabilities?: AccountCapabilities
+  /** Resume a persisted device/redirect handshake after a reload, another
+   * device, or a server restart. */
+  connection?: ConnectionAttempt | null
+  /** True when stored credentials expired and the user must reconnect. */
+  needs_reauth?: boolean
+}
+
+export type ConnectionAttemptState =
+  | 'pending'
+  | 'awaiting_user'
+  | 'exchanging'
+  | 'connected'
+  | 'failed'
+  | 'expired'
+  | 'cancelled'
+
+export interface ConnectionAttempt {
+  attempt_id: string
+  profile_id?: string
+  provider?: string
+  kind: 'device' | 'redirect' | 'token' | 'cookie' | string
+  state: ConnectionAttemptState
+  created_at?: number
+  updated_at?: number
+  expires_at?: number
+  remaining_seconds?: number
+  error_code?: string | null
+  error_detail?: string | null
+  error_id?: string | null
+  detail?: string | null
+  user_code?: string
+  verification_url?: string
+  interval?: number
+  /** Only present on the initial device response; never needed for status. */
+  device_code?: string
+  redirect_uri?: string
+  /** Start-bridge URL opened in a new tab for redirect handshakes. */
+  url?: string
+  qr_svg?: string
+  capabilities?: AccountCapabilities | string[]
 }
 
 /** Shared shape for the plain `{ok: true}` acks (config save, settings save,
@@ -101,6 +141,10 @@ export interface ConnectRedirectResponse {
   kind: 'redirect'
   url: string
   redirect_uri: string
+  attempt_id?: string
+  state?: ConnectionAttemptState
+  expires_at?: number
+  remaining_seconds?: number
 }
 
 export interface ConnectDeviceResponse {
@@ -109,6 +153,11 @@ export interface ConnectDeviceResponse {
   verification_url: string
   device_code: string
   interval: number
+  attempt_id?: string
+  state?: ConnectionAttemptState
+  expires_at?: number
+  remaining_seconds?: number
+  qr_svg?: string
 }
 
 /** Direct connect responses submit values immediately and get a
@@ -126,6 +175,13 @@ export interface PollResponse {
   state: AccountState
   detail: string | null
   capabilities?: AccountCapabilities
+  attempt_id?: string
+  attempt_state?: ConnectionAttemptState
+  expires_at?: number
+  remaining_seconds?: number
+  error_code?: string | null
+  error_detail?: string | null
+  error_id?: string | null
 }
 
 /** Public settings projection; PUT accepts only supported editable fields.

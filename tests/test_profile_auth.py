@@ -223,7 +223,8 @@ def test_provider_redirect_requires_same_owner_session_and_browser(app):
         assert client.get(f"/oauth/spotify/start?attempt={fresh}", follow_redirects=False).status_code == 303
         callback = "/oauth/spotify/callback?" + urlencode({"state": fresh, "error": "access_denied"})
         assert client.get(callback).status_code == 200
-        assert client.get(callback).status_code == 400  # one-time OAuth state
+        # Replayed callbacks are idempotent and show the stored final state.
+        assert client.get(callback).status_code == 200
 
 
 def test_attempt_limit_and_session_expiry(app, monkeypatch):

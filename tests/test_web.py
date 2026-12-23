@@ -45,7 +45,8 @@ def test_anghami_pkce_is_bound_to_the_account_authorization_attempt(tmp_path, mo
         assert params["code_challenge_method"] == ["S256"]
         callback = started["redirect_uri"] + f"?code=fixture-code&state={params['state'][0]}"
         assert client.get(callback).status_code == 200
-        assert client.get(callback).status_code == 400
+        # Idempotent replay returns the final page without exchanging again.
+        assert client.get(callback).status_code == 200
     digest = hashlib.sha256(exchanged["verifier"].encode()).digest()
     assert params["code_challenge"] == [base64.urlsafe_b64encode(digest).decode().rstrip("=")]
     assert exchanged["code"] == "fixture-code"

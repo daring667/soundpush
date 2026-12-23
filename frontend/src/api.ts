@@ -10,6 +10,7 @@ import type {
   FolderPickerConfig,
   FolderListing,
   Account,
+  ConnectionAttempt,
   AuditPage,
   ClearUnmatchedResponse,
   ConnectResponse,
@@ -59,11 +60,15 @@ import type {
 
 export class ApiError extends Error {
   status: number
+  errorCode?: string
+  errorId?: string
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, errorCode?: string, errorId?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.errorCode = errorCode
+    this.errorId = errorId
   }
 }
 
@@ -93,7 +98,7 @@ async function fetchResponse(path: string, init?: RequestInit): Promise<Response
 }
 
 async function requireOk(res: Response): Promise<void> {
-  if (!res.ok) throw new ApiError(res.status, await parseErrorDetail(res))
+  if (!res.ok) throw await toApiError(res)
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -221,8 +226,12 @@ export const api = {
     request<OkResponse>(`/api/accounts/${id}/config`, json(values)),
   connectAccount: (id: string, values?: Record<string, string>) =>
     request<ConnectResponse>(`/api/accounts/${id}/connect`, { method: 'POST', ...(values ? { body: JSON.stringify(values) } : {}) }),
-  pollAccount: (id: string, deviceCode: string, interval: number) =>
-    request<PollResponse>(`/api/accounts/${id}/poll`, json({ device_code: deviceCode, interval })),
+  pollAccount: (id: string, options: { attempt_id?: string; device_code?: string; interval?: number }) =>
+    request<PollResponse>(`/api/accounts/${id}/poll`, json(options)),
+  getConnection: (id: string, attemptId: string) =>
+    request<ConnectionAttempt>(`/api/accounts/${encodeURIComponent(id)}/connections/${encodeURIComponent(attemptId)}`),
+  cancelConnection: (id: string, attemptId: string) =>
+    request<ConnectionAttempt>(`/api/accounts/${encodeURIComponent(id)}/connections/${encodeURIComponent(attemptId)}/cancel`, { method: 'POST' }),
   disconnectAccount: (id: string) => request<OkResponse>(`/api/accounts/${id}/disconnect`, { method: 'POST' }),
   removeAccount: (id: string) => request<OkResponse>(`/api/accounts/${id}`, { method: 'DELETE' }),
   /** YouTube Music-only "no-quota" mode: routes reads/writes through a pasted
@@ -442,17 +451,21 @@ export function errorMessage(err: unknown): string {
   return String(err)
 }
 
-async function parseErrorDetail(res: Response): Promise<string> {
+async function toApiError(res: Response): Promise<ApiError> {
   let detail = res.statusText || t('HTTP {{resStatus}}', { resStatus: res.status })
+  let errorCode: string | undefined
+  let errorId: string | undefined
   try {
     const body: unknown = await res.clone().json()
-    if (body && typeof body === 'object' && 'detail' in body && typeof body.detail === 'string') {
-      detail = body.detail
+    if (body && typeof body === 'object') {
+      if ('detail' in body && typeof body.detail === 'string') detail = body.detail
+      if ('error_code' in body && typeof body.error_code === 'string') errorCode = body.error_code
+      if ('error_id' in body && typeof body.error_id === 'string') errorId = body.error_id
     }
   } catch {
     // Response wasn't JSON — fall back to the status text above.
   }
-  return detail
+  return new ApiError(res.status, detail, errorCode, errorId)
 }
 
 /** Create Playlist imports (paste / file / URL → destination playlist). */

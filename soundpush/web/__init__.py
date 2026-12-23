@@ -177,6 +177,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
     async def prune_history():
         while True:
             await asyncio.to_thread(activity_history.prune)
+            await asyncio.to_thread(app.state.connection_attempts.expire_stale)
             await asyncio.sleep(3600)
 
     @asynccontextmanager
@@ -190,6 +191,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
         os.environ["SOUNDPUSH_ENV_FILE"] = settings.env_path
         settings.apply_to_env()
         account_profiles.capture_environment()
+        app.state.connection_attempts.expire_stale()
         transfers.recover_history()
         await sync_service.start()
         await playlist_backups.start()
@@ -212,7 +214,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
     app.add_middleware(AuditMutations, history=activity_history)
     app.add_middleware(RequestSecurity, settings=settings, profile_auth=profile_auth)
     app.state.multiuser = False
-    app.state.connection_attempts = ConnectionAttempts()
+    app.state.connection_attempts = ConnectionAttempts(settings.data_dir)
     app.state.profile_auth = profile_auth
     app.state.settings = settings
     app.state.folders = folder_browser

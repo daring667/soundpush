@@ -106,7 +106,9 @@ def test_oauth_bridge_binds_callback_browser_profile_and_single_use(tmp_path, mo
             assert another.get(callback).status_code == 400
         assert browser.get(callback.replace("/spotify/", "/lastfm/")).status_code == 400
         assert browser.get(callback).status_code == 200
-        assert browser.get(callback).status_code == 400
+        # Idempotent replay shows the final state without exchanging again.
+        replay = browser.get(callback)
+        assert replay.status_code == 200
         assert len(seen) == 1
 
 
@@ -126,7 +128,10 @@ def test_device_code_must_be_issued_for_same_browser(tmp_path, monkeypatch):
             assert another.post("/api/accounts/ytmusic/poll", json={"device_code": "issued"}).status_code == 400
         assert browser.post("/api/accounts/ytmusic/poll", json={"device_code": "wrong"}).status_code == 400
         assert browser.post("/api/accounts/ytmusic/poll", json={"device_code": "issued"}).status_code == 200
-        assert browser.post("/api/accounts/ytmusic/poll", json={"device_code": "issued"}).status_code == 400
+        # Replaying a poll after completion is idempotent and never re-polls.
+        replay = browser.post("/api/accounts/ytmusic/poll", json={"device_code": "issued"})
+        assert replay.status_code == 200
+        assert replay.json().get("state", replay.json().get("attempt_state")) in {"connected", "connected"}
         assert seen == ["issued"]
 
 
@@ -343,11 +348,11 @@ def test_media_rejects_private_or_credential_destinations(url, monkeypatch):
         media.fetch_image(url)
 
 
-def test_connection_attempt_expiry_replay_and_invalidation(monkeypatch):
+def test_connection_attempt_expiry_replay_and_invalidation(monkeypatch, tmp_path):
     from soundpush.web import connection_attempts as module
-    clock = [10]
-    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    attempts = module.ConnectionAttempts()
+    clock = [10.0]
+    monkeypatch.setattr(module, "_now", lambda: clock[0])
+    attempts = module.ConnectionAttempts(tmp_path)
     state = attempts.begin("profile-a", "redirect")
     attempts.bind(state, "profile-a", "browser")
     with pytest.raises(ValueError):
@@ -359,13 +364,16 @@ def test_connection_attempt_expiry_replay_and_invalidation(monkeypatch):
         attempts.get(state, "profile-a", browser="browser")
     state = attempts.begin("profile-a", "redirect")
     attempts.bind(state, "profile-a", "browser")
-    attempts.get(state, "profile-a", browser="browser", consume=True)
-    with pytest.raises(ValueError):
-        attempts.get(state, "profile-a", browser="browser")
+    first = attempts.get(state, "profile-a", browser="browser", consume=True)
+    assert first["claimed"] is True
+    # A concurrent replay does not claim the exchange a second time.
+    second = attempts.get(state, "profile-a", browser="browser", consume=True)
+    assert second["claimed"] is False
     state = attempts.begin("profile-a", "redirect")
     attempts.invalidate("profile-a")
     with pytest.raises(ValueError):
         attempts.bind(state, "profile-a", "browser")
+    attempts.close()
 
 
 def test_media_revalidates_redirect_destination_before_connect(monkeypatch):

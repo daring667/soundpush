@@ -29,13 +29,15 @@ soundpush/                        Python-пакет (корень репозит
   web/
     __init__.py                   create_app(): multiuser-ветка и legacy single-owner ветка
     workspaces.py                 UserWorkspace, WorkspaceManager, WorkspaceProxy, ContextVar текущего workspace
+    connection_attempts.py        ConnectionAttempts на SQLite: восстановление device/redirect после рестарта
+    qr.py                         локальный dependency-free QR-энкодер и SVG (без сторонних сервисов)
     user_auth.py                  /api/auth/*: register/login/logout/session, cookie soundpush_session, rate-limit
     profile_auth.py               Legacy single-owner auth (не multiuser) и общие константы COOKIE/лимитов
     security.py                   RequestSecurity: Host/Origin/CSP/CSRF-заголовок/размер тела/привязка workspace
     routers/
       admin.py                    /api/admin/*: пользователи, статистика, детали, библиотека, PATCH/DELETE
       library.py                  /api/library*: личная библиотека, импорт/экспорт
-      accounts.py                 /api/accounts*: профили, подключения, статусы, видимость
+      accounts.py                 /api/accounts*: профили, подключения (Connection Center), статусы, видимость
       settings.py, sync.py, syncs.py, events.py, playlists.py, imports.py, transfers.py, ...
 frontend/                         React 19 + Vite 8 + TypeScript 6 + Tailwind 4 + i18next + SWR
   src/pages/                      Dashboard, Accounts, Library, Sync, Playlists, Transfers, Settings, Admin, ...
@@ -48,7 +50,7 @@ tests/                            pytest-сьют (fakes/fixtures, без жив
   test_multiuser.py               auth, изоляция workspace, библиотека, админка, 4 сервиса
   test_release_notes.py           интеграционные тесты генератора релизных заметок на временных git-репо
 docs/
-  DECISIONS.md                    ADR-001 (мультиюзер) и ADR-002 (четыре сервиса)
+  DECISIONS.md                    ADR-001 (мультиюзер), ADR-002 (четыре сервиса), ADR-003 (ops), ADR-004 (Connection Center)
   providers/yandex-music.md       Проверенные факты об API Яндекса
   adding-a-provider.md, i18n/, plans/, design/, releases.md, ...
 .github/
@@ -276,7 +278,54 @@ pnpm -C frontend exec playwright install chromium
   Витрина — не сам app-интерфейс; её обновление (кнопка на Funnel-URL и список 4 сервисов)
   отложено до решения пользователя.
 
-## Текущее состояние (2026-12-21)
+## Connection Center (Этап 1 плана авторизации)
+
+- **Хранилище попыток** (`web/connection_attempts.py`): SQLite у каждого пользователя
+  (`data/users/<id>/connection_attempts.db`, legacy — `data/connection_attempts.db`), WAL вне
+  транзакции, TTL 15 минут, retention 24 часа, одна активная попытка на профиль и максимум 16
+  активных на пользователя. Состояния: `pending → awaiting_user → exchanging → connected`,
+  а также `failed/expired/cancelled`. Повторный callback/poll идемпотентен и возвращает текущий
+  статус без повторного обмена токена. Секреты/`device_code`/`code_verifier` не отдаются в API.
+- **API** (`web/routers/accounts.py`):
+  - `GET /api/accounts` — поле `connection` с активной попыткой (без секретов), `needs_reauth`
+    при `expired`, `server_configured`.
+  - `POST /api/accounts/{id}/connect` — device: `qr_svg` (генерируется локально `web/qr.py`),
+    `attempt_id`, `state`, `expires_at`; redirect: `url`, `redirect_uri`, `attempt_id` (nonce).
+  - `POST /api/accounts/{id}/poll` — работает по `attempt_id` или `device_code`, соблюдает
+    интервал (`PollTooSoon` → 429 + `Retry-After`), идемпотентен после завершения.
+  - `GET /api/accounts/{id}/connections/{attempt_id}` — статус; `POST .../cancel` — отмена;
+    `GET .../qr` — SVG. Ответы подключения с `Cache-Control: no-store` и `Referrer-Policy:
+    no-referrer`.
+  - `EventBus` публикует `account_connection`, SSE `/events` доставляет его как JSON с
+    `kind: "account_connection"` и `data.profile_id/attempt_id/state`.
+- **Типизированные ошибки**: `config_missing` (503), `config_invalid` (422), `access_denied`
+  (403), `expired_token`/`attempt_expired` (410), `provider_verification_required` (409),
+  `rate_limited` (429), `provider_unavailable` (502), `internal` (500 с `error_id`); ошибки
+  подключения не становятся необработанными 500. Подробности проходят `redact_text`.
+- **YTMusic**: общие серверные `YTMUSIC_OAUTH_CLIENT_ID/SECRET` подмешиваются во все профили
+  через `ProfileSettings` (без записи в пользовательские settings); перед сохранением токена —
+  preflight (`playlists` YouTube Data API v3), отказ провайдера не оставляет `connected`.
+- **SoundCloud**: общие `SOUNDCLOUD_CLIENT_ID/SECRET`, redirect OAuth через постоянный callback;
+  ошибка проверки браузера → `provider_verification_required`.
+- **Spotify**: cookie проверяется сразу при подключении; пустой ввод → `config_invalid`,
+  отклонённая cookie → `expired_token`.
+- **Frontend**: `ConnectWizardModal.tsx` восстанавливает активную попытку из `account.connection`,
+  показывает QR/крупный код/таймер/отмену/повтор, поллит по `attempt_id` и возобновляет опрос по
+  `visibilitychange`; `AccountCard.tsx` показывает баннер активной попытки и `needs_reauth`;
+  `Accounts.tsx` слушает SSE `account_connection`, обновляет список и имеет fallback-poll.
+  Гайды YTMusic/SoundCloud описывают общий серверный OAuth-клиент (без ввода client ID/secret).
+
+## Текущее состояние (2026-12-23)
+
+- Последний коммит до Этапа 1: `352ee91` (фикс `PYTHONPATH=/app` для admin CLI); Этап 1
+  (Connection Center) готов и закоммичен после этой даты. CI/деплой — см. `git log`/`../AGENTS.md`.
+- Локальные проверки после Этапа 1: `pytest tests/ -q` — **2645 passed, 1 skipped**;
+  `pnpm -C frontend lint`, `i18n:check` (16 языков, 1670 сообщений), `test:unit` (23),
+  `build`, `test:e2e` (включая `e2e/connection-center.cjs`: 375/430/1280px).
+- Открытые вопросы: витрина `site/`, закрытая регистрация/инвайты, git-история, живая проверка Яндекса.
+
+## История состояния (2026-12-21)
+
 
 - Последний коммит: `6cdd4e0` (fix release notes для root-истории); ранее — `42f2010` (убрана
   кнопка «Что нового»), `fe315c4` (WAL вне транзакции), `0b06961` (админка/has_credentials),

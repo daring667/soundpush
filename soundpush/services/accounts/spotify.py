@@ -3,7 +3,7 @@
 import os
 
 from ...engine.config import DEFAULT_SPOTIFY_TOKEN_CACHE, SPOTIFY_SCOPE
-from .base import ConnStatus, Connector, Field
+from .base import ConnStatus, Connector, ConnectorError, Field
 
 
 class SpotifyConnector(Connector):
@@ -130,22 +130,33 @@ class SpotifyConnector(Connector):
 
         client_id, client_secret = (client_id or "").strip(), (client_secret or "").strip()
         if not client_id or not client_secret:
-            return ConnStatus("error", "paste both the ISRC app's Client ID and secret")
+            return ConnStatus(
+                "error", "paste both the ISRC app's Client ID and secret", error_code="config_invalid"
+            )
         try:
             tok = requests.post(
                 "https://accounts.spotify.com/api/token",
                 data={"grant_type": "client_credentials", "client_id": client_id, "client_secret": client_secret},
                 timeout=20)
             if tok.status_code != 200:
-                return ConnStatus("error", "Spotify rejected those app credentials — check the Client ID and secret")
+                return ConnStatus(
+                    "error", "Spotify rejected those app credentials — check the Client ID and secret",
+                    error_code="config_invalid",
+                )
             probe = requests.get(
                 "https://api.spotify.com/v1/tracks", params={"ids": "6pHtgTMzsmP6ccN2ocv7XN"},
                 headers={"Authorization": f"Bearer {tok.json()['access_token']}"}, timeout=20)
         except Exception as e:
-            return ConnStatus("error", f"could not validate the ISRC app ({type(e).__name__})")
+            return ConnStatus(
+                "error", f"could not validate the ISRC app ({type(e).__name__})",
+                error_code="provider_unavailable",
+            )
         problem = spotify.tracks_probe_problem(probe.status_code, probe.text)
         if problem:
-            return ConnStatus("error", f"that app can't do the batch /tracks lookup because {problem}")
+            return ConnStatus(
+                "error", f"that app can't do the batch /tracks lookup because {problem}",
+                error_code="access_denied" if probe.status_code == 403 else "config_invalid",
+            )
         self._store.save({"SPOTIFY_ISRC_CLIENTS": f"{client_id}:{client_secret}"})
         spotify.clear_isrc_probe_cache()
         return ConnStatus("connected", "ISRC app configured")
@@ -166,14 +177,28 @@ class SpotifyConnector(Connector):
 
         sp_dc = (sp_dc or "").strip()
         if not sp_dc:
-            return ConnStatus("error", "paste your sp_dc cookie (open.spotify.com → DevTools → Cookies)")
+            return ConnStatus(
+                "error", "paste your sp_dc cookie (open.spotify.com → DevTools → Cookies)",
+                error_code="config_invalid",
+            )
         try:
             from spotify_scraper.auth.cookies import CookieTokenProvider
             from spotify_scraper.http.transport import HttpxTransport
             if not CookieTokenProvider(HttpxTransport(), sp_dc).token():
                 raise RuntimeError("no token returned")
         except Exception as e:
-            return ConnStatus("error", f"Spotify rejected that sp_dc cookie ({type(e).__name__})")
+            import requests
+
+            text = str(e).lower()
+            if isinstance(e, requests.RequestException) or "transport" in text or "timed out" in text or "connection" in text:
+                code = "provider_unavailable"
+            elif "429" in text or "rate limit" in text:
+                code = "rate_limited"
+            else:
+                code = "expired_token"
+            return ConnStatus(
+                "error", f"Spotify rejected that sp_dc cookie ({type(e).__name__})", error_code=code
+            )
         path = sp_dc_path()
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with _open_private(path) as f:  # 0600 — it's a ~1-year account credential
@@ -204,15 +229,46 @@ class SpotifyConnector(Connector):
                 pass
 
     def begin_redirect(self, redirect_uri: str) -> str:
+        if not all(self._value(k) for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET")):
+            raise ConnectorError(
+                "config_missing",
+                "Spotify OAuth needs a client ID and secret on the server, or use the cookie mode.",
+            )
         self._store.save({
             "SPOTIFY_WRITE_BACKEND": "oauth",
             "SPOTIFY_REDIRECT_URI": redirect_uri,
         })
-        return self._oauth(redirect_uri).get_authorize_url()
+        try:
+            return self._oauth(redirect_uri).get_authorize_url()
+        except Exception as exc:
+            raise ConnectorError(
+                "config_invalid", f"Spotify OAuth could not be started ({type(exc).__name__})"
+            ) from exc
 
     def complete_redirect(self, params: dict) -> ConnStatus:
+        import requests
+        from spotipy.exceptions import SpotifyOauthError
+
         redirect_uri = self._store.get("SPOTIFY_REDIRECT_URI")
-        oauth = self._oauth(redirect_uri)
-        code = oauth.parse_response_code(params.get("url") or params.get("code") or "")
-        oauth.get_access_token(code, as_dict=False, check_cache=False)  # writes the token cache
+        try:
+            oauth = self._oauth(redirect_uri)
+            code = oauth.parse_response_code(params.get("url") or params.get("code") or "")
+            oauth.get_access_token(code, as_dict=False, check_cache=False)  # writes the token cache
+        except ConnectorError as exc:
+            return ConnStatus("error", str(exc), error_code=exc.error_code)
+        except SpotifyOauthError as exc:
+            text = str(exc).lower()
+            code = ("access_denied" if "access_denied" in text or "denied" in text
+                    else "expired_token" if "expired" in text or "invalid_grant" in text
+                    else "config_invalid" if "invalid_client" in text else "access_denied")
+            return ConnStatus("error", f"Spotify authorization failed ({type(exc).__name__})", error_code=code)
+        except requests.RequestException as exc:
+            return ConnStatus(
+                "error", f"could not reach Spotify ({type(exc).__name__})", error_code="provider_unavailable"
+            )
+        except Exception as exc:
+            return ConnStatus(
+                "error", f"could not finish Spotify authorization ({type(exc).__name__})",
+                error_code="provider_unavailable",
+            )
         return ConnStatus("connected", "authorized")

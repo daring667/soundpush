@@ -15,7 +15,7 @@ commit the settings file it lands in.
 from yandex_music import Client
 from yandex_music.exceptions import DeviceAuthError, UnauthorizedError
 
-from .base import ConnStatus, Connector, DeviceCode, Field
+from .base import ConnStatus, Connector, ConnectorError, DeviceCode, Field
 
 # The access token is stored by SettingsStore in this account's private profile.
 CONFIG_KEYS = {
@@ -91,11 +91,29 @@ class YandexConnector(Connector):
         try:
             account = Client(token=token).init()
         except UnauthorizedError as exc:
-            raise ValueError("Yandex rejected the access token") from exc
+            raise ConnectorError("expired_token", "Yandex rejected the access token") from exc
         except Exception as exc:
-            raise ValueError(f"could not validate Yandex token ({type(exc).__name__})") from exc
+            code = self._classify_exception(exc)
+            raise ConnectorError(
+                code, f"could not validate Yandex token ({type(exc).__name__})"
+            ) from exc
         if not account.account_uid:
-            raise ValueError("Yandex did not confirm an authenticated account")
+            raise ConnectorError("access_denied", "Yandex did not confirm an authenticated account")
+
+    @staticmethod
+    def _classify_exception(exc) -> str:
+        import requests
+
+        if isinstance(exc, ConnectorError):
+            return exc.error_code
+        if isinstance(exc, requests.RequestException):
+            return "provider_unavailable"
+        text = str(exc).lower()
+        if "429" in text or "rate limit" in text or "too many requests" in text:
+            return "rate_limited"
+        if "unauthorized" in text or "invalid_client" in text or "invalid client" in text:
+            return "config_invalid"
+        return "provider_unavailable"
 
     def normalize_config(self, values: dict) -> dict:
         normalized = dict(values)
@@ -115,11 +133,17 @@ class YandexConnector(Connector):
             self._store.get("YANDEX_OAUTH_CLIENT_ID"),
             self._store.get("YANDEX_OAUTH_CLIENT_SECRET"),
         )
-        code = client.request_device_code(
-            device_id="soundpush",
-            device_name="SoundPush",
-            client_id=self._store.get("YANDEX_OAUTH_CLIENT_ID") or None,
-        )
+        try:
+            code = client.request_device_code(
+                device_id="soundpush",
+                device_name="SoundPush",
+                client_id=self._store.get("YANDEX_OAUTH_CLIENT_ID") or None,
+            )
+        except Exception as exc:
+            raise ConnectorError(
+                self._classify_exception(exc),
+                f"Yandex device authorization could not be started ({type(exc).__name__})",
+            ) from exc
         return DeviceCode(
             user_code=code.user_code,
             verification_url=code.verification_url,
@@ -139,9 +163,23 @@ class YandexConnector(Connector):
                 client_secret=self._store.get("YANDEX_OAUTH_CLIENT_SECRET") or None,
             )
         except DeviceAuthError as exc:
-            return ConnStatus("error", f"Yandex device authorization failed ({type(exc).__name__})")
+            text = str(exc).lower()
+            if "expired" in text:
+                code = "expired_token"
+            elif "denied" in text or "access" in text or "cancel" in text:
+                code = "access_denied"
+            elif "limit" in text or "429" in text:
+                code = "rate_limited"
+            else:
+                code = "provider_unavailable"
+            return ConnStatus(
+                "error", f"Yandex device authorization failed ({type(exc).__name__})", error_code=code
+            )
         except Exception as exc:
-            return ConnStatus("error", f"device flow poll failed ({type(exc).__name__})")
+            return ConnStatus(
+                "error", f"device flow poll failed ({type(exc).__name__})",
+                error_code=self._classify_exception(exc),
+            )
         if result is None:
             return ConnStatus("unconfigured", "waiting for authorization (authorization_pending)")
         status = self.submit({"YANDEX_OAUTH_TOKEN": result.access_token})
@@ -158,9 +196,13 @@ class YandexConnector(Connector):
         try:
             normalized = self.normalize_config({"YANDEX_OAUTH_TOKEN": raw})
         except ValueError as exc:
-            return ConnStatus("error", str(exc))
+            return ConnStatus(
+                "error", str(exc), error_code=getattr(exc, "error_code", "config_invalid")
+            )
         try:
             self._store.save(normalized)
         except OSError as exc:
-            return ConnStatus("error", f"could not save token ({type(exc).__name__})")
+            return ConnStatus(
+                "error", f"could not save token ({type(exc).__name__})", error_code="internal"
+            )
         return ConnStatus("connected", "authorized")

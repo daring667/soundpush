@@ -73,8 +73,9 @@ def test_oauth_wizard_account_can_browse_playlists_and_build_sync_target(oauth_s
     rows = PlaylistService(settings, profiles).browse(account_id)
 
     assert [(row["id"], row["name"]) for row in rows] == [("PL-test", "My playlist")]
-    assert len(calls) == 1
-    assert calls[0][1] == "https://www.googleapis.com/youtube/v3/playlists"
+    # One preflight verification before storing the token, one browse read.
+    assert len(calls) == 2
+    assert all(c[1] == "https://www.googleapis.com/youtube/v3/playlists" for c in calls)
     opts = parse_args([])
     opts.account_profiles = profiles
     target = build_one(account_id, opts, sync_peer=True)

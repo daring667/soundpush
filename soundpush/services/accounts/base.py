@@ -42,6 +42,18 @@ class ConnStatus:
     # None means the connector uses the normal full peer capability set. A
     # connector with narrower credentials supplies the exact granted subset.
     capabilities: frozenset[AccountCapability] | None = None
+    # Classified connection error for the UI and structured logs. Technical
+    # text stays in ``detail`` (redacted by the web layer).
+    error_code: str | None = None
+    error_id: str | None = None
+
+
+class ConnectorError(ValueError):
+    """A connector failure with a stable, UI-translatable error code."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.error_code = code
 
 
 @dataclass

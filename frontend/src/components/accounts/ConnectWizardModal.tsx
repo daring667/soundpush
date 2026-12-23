@@ -6,7 +6,7 @@ import { LuCheck, LuChevronDown, LuCircleAlert, LuCircleHelp, LuClipboardPaste, 
 import { api, ApiError, errorMessage } from '@/api'
 import { hasHeaderPasteFields, parseHeaderPaste } from '@/lib/headerPaste'
 import { linkify } from '@/lib/linkify'
-import type { Account, AccountField, AccountState, ConnectDeviceResponse, ConnectRedirectResponse } from '@/types'
+import type { Account, AccountField, AccountState, ConnectionAttempt, ConnectionAttemptState, PollResponse } from '@/types'
 
 import { Button } from '../ui/Button'
 import { CopyButton } from '../ui/CopyButton'
@@ -85,7 +85,7 @@ function ServerAddressStep({ port }: { port: number }) {
 // concise per-field `help` hints defined on each connector (services/accounts).
 function connectGuides(): Record<string, ConnectGuideContent> { return {
   spotify: {
-    intro: t("Use the signed-in session already in Spotify's web player. No developer app, API key, or Premium account is required."),
+    intro: t("Use the signed-in session already in Spotify's web player. No developer app or API key is required. The cookie is checked immediately when you connect."),
     steps: [
       <><Trans i18nKey={"Open <link1/> and sign in."} components={{ link1: <GuideLink href="https://open.spotify.com">open.spotify.com</GuideLink> }} /></>,
       <>
@@ -196,25 +196,15 @@ function connectGuides(): Record<string, ConnectGuideContent> { return {
     note: t("These tokens expire periodically. If Apple later shows “expired”, just re-paste them."),
   },
   ytmusic: {
-    intro: t("YouTube Music uses a free Google Cloud OAuth client you set up once."),
+    intro: t("YouTube Music uses a shared Google OAuth app configured once by the SoundPush administrator."),
     steps: [
-      <>{t("Open the Google Cloud Console and create or pick a project.")}</>,
-      <>
-        <Trans i18nKey={"In <strong1>APIs & Services → Library</strong1>, enable the <strong2>YouTube Data API v3</strong2>."} components={{ strong1: <strong />, strong2: <strong /> }} />
-      </>,
-      <>
-        <Trans i18nKey={"Go to <strong1>APIs & Services → Credentials → Create credentials → OAuth client ID</strong1>."} components={{ strong1: <strong /> }} />
-      </>,
-      <>{t("If prompted, set up the consent screen (External; add your own Google account as a test user).")}</>,
-      <>
-        <Trans i18nKey={"For <strong1>Application type</strong1>, choose <strong2>TVs and Limited Input devices</strong2>."} components={{ strong1: <strong />, strong2: <strong /> }} />
-      </>,
-      <>
-        <Trans i18nKey={"Copy the <strong1>Client ID</strong1> and <strong2>Client secret</strong2> and paste them below."} components={{ strong1: <strong />, strong2: <strong /> }} />
-      </>,
+      <>{t("Click Connect to get a short code and QR link.")}</>,
+      <>{t("Open google.com/device on your phone or another device and enter the code.")}</>,
+      <>{t("Approve access to YouTube Music; this window finishes automatically.")}</>,
+      <>{t("In Google Testing mode new accounts must be added as test users; otherwise access is denied.")}</>,
     ],
-    note: t("Next you’ll enter a short code at google.com/device to authorize."),
-    link: { href: 'https://console.cloud.google.com/apis/credentials', label: t("Open Google Cloud credentials") },
+    note: t("If the service reports that it isn't configured, ask the administrator to set the server's YouTube Music OAuth client and enable the YouTube Data API v3."),
+    link: { href: 'https://www.google.com/device', label: t("Open google.com/device") },
   },
   yandex: {
     intro: t("Sign in with Yandex using a short device code, or paste your own Yandex Music OAuth token."),
@@ -225,9 +215,13 @@ function connectGuides(): Record<string, ConnectGuideContent> { return {
     link: { href: 'https://music.yandex.ru/', label: t("Open Yandex Music") },
   },
   soundcloud: {
-    intro: t("Sync your SoundCloud playlists with other services."),
-    steps: [<>{t("Register the callback URL in your SoundCloud app and configure its credentials on the SoundPush server. Then continue to sign in with SoundCloud.")}</>],
-    link: { href: 'https://developers.soundcloud.com/docs/api/register-app', label: t("SoundCloud app setup") },
+    intro: t("SoundCloud uses a shared SoundCloud OAuth app configured once by the SoundPush administrator."),
+    steps: [
+      <>{t("Click Connect, then continue to sign in on SoundCloud in the new tab.")}</>,
+      <>{t("After approving access, SoundPush checks that your library is readable and marks the account connected.")}</>,
+      <>{t("If the service asks for a browser verification, complete it in SoundCloud and try again.")}</>,
+    ],
+    note: t("On a computer you can also use the no-quota fallback below with headers copied from your signed-in SoundCloud web player; on a phone prefer the sign-in link."),
   },
   lastfm: {
     intro: t("Reads your listening history. Authorize it to read a private profile and love tracks."),
@@ -323,15 +317,67 @@ const RAW_SESSION_PLACEHOLDERS: Record<string, string> = {
 // How long the "Connected!" confirmation shows before the wizard auto-closes.
 const SUCCESS_CLOSE_DELAY_MS = 1100
 const REDIRECT_POLL_INTERVAL_MS = 2500
-const REDIRECT_POLL_TIMEOUT_MS = 5 * 60 * 1000
+const ACTIVE_ATTEMPT_STATES: ConnectionAttemptState[] = ['pending', 'awaiting_user', 'exchanging']
+
+function isActiveAttempt(attempt: ConnectionAttempt | null | undefined): boolean {
+  return Boolean(attempt && ACTIVE_ATTEMPT_STATES.includes(attempt.state))
+}
+
+const CONNECTION_ERROR_MESSAGES: Record<string, string> = {
+  get config_missing() { return t("This service isn't configured on the server yet. Ask the administrator to set up the shared sign-in app.") },
+  get config_invalid() { return t("The provider rejected the server's app credentials. Check the OAuth client ID, secret, and enabled API.") },
+  get access_denied() { return t("Access wasn't granted. If the provider app is in testing mode, add your account to its test users and try again.") },
+  get expired_token() { return t("The sign-in token expired. Start the connection again.") },
+  get attempt_expired() { return t("This connection attempt expired. Start again.") },
+  get provider_verification_required() { return t("The provider asked for a browser verification. Complete the check on the service's website, then try again.") },
+  get rate_limited() { return t("Too many attempts. Wait a moment and try again.") },
+  get provider_unavailable() { return t("The provider is temporarily unavailable. Try again in a moment.") },
+  get internal() { return t("Something went wrong while connecting. Try again; if it repeats, share the error ID with support.") },
+}
+
+function connectionErrorText(err: unknown): { message: string; code: string | null; errorId: string | null } {
+  if (err instanceof ApiError) {
+    const friendly = err.errorCode ? CONNECTION_ERROR_MESSAGES[err.errorCode] : undefined
+    return { message: friendly || err.message, code: err.errorCode ?? null, errorId: err.errorId ?? null }
+  }
+  return { message: errorMessage(err), code: null, errorId: null }
+}
+
+function attemptFailure(attempt: ConnectionAttempt): { message: string; code: string | null; errorId: string | null } {
+  const code = attempt.error_code ?? null
+  if (code && CONNECTION_ERROR_MESSAGES[code]) {
+    return { message: CONNECTION_ERROR_MESSAGES[code], code, errorId: attempt.error_id ?? null }
+  }
+  if (attempt.state === 'cancelled') {
+    return { message: t("The connection attempt was cancelled."), code, errorId: attempt.error_id ?? null }
+  }
+  if (attempt.state === 'expired') {
+    return { message: CONNECTION_ERROR_MESSAGES.attempt_expired, code: code ?? 'attempt_expired', errorId: attempt.error_id ?? null }
+  }
+  return {
+    message: attempt.error_detail || attempt.detail || t("Unexpected response from the server."),
+    code,
+    errorId: attempt.error_id ?? null,
+  }
+}
+
+function formatRemaining(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds))
+  const minutes = Math.floor(safe / 60)
+  const rest = safe % 60
+  return `${minutes}:${String(rest).padStart(2, '0')}`
+}
 
 export function ConnectWizardModal({ account, editName = false, open, onClose, onConnected, onChanged }: Props) {
   useTranslation()
   const [values, setValues] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [redirectInfo, setRedirectInfo] = useState<ConnectRedirectResponse | null>(null)
-  const [deviceInfo, setDeviceInfo] = useState<ConnectDeviceResponse | null>(null)
+  const [attempt, setAttempt] = useState<ConnectionAttempt | null>(null)
+  const [errorCode, setErrorCode] = useState<string | null>(null)
+  const [errorId, setErrorId] = useState<string | null>(null)
+  const [cancelling, setCancelling] = useState(false)
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const [directResult, setDirectResult] = useState<DirectResult | null>(null)
   const [showSuccess, setShowSuccess] = useState(false)
   const [lastfmMode, setLastfmMode] = useState<'api' | 'public'>('api')
@@ -376,8 +422,16 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
     setValues(initial)
     setSaving(false)
     setError(null)
-    setRedirectInfo(null)
-    setDeviceInfo(null)
+    setErrorCode(null)
+    setErrorId(null)
+    setCancelling(false)
+    // Restore a persisted handshake on reload or when opening from another
+    // device; keep a still-active local attempt across close/reopen.
+    setAttempt((prev) => {
+      if (account.connection && isActiveAttempt(account.connection)) return account.connection
+      if (prev && isActiveAttempt(prev) && (prev.profile_id ?? account.id) === account.id) return prev
+      return null
+    })
     setDirectResult(null)
     setShowSuccess(false)
     setLastfmMode('api')
@@ -407,74 +461,216 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
     [setupAccount.fields, values, canKeepBlank],
   )
 
-  // oauth_device: once we have a device code, poll until the user authorizes
-  // elsewhere. Continues even if the modal is closed; reopening resets it.
+  // Adopt newer attempt state pushed through GET /api/accounts (SSE refresh
+  // or visibility polling) without overwriting a fresher local transition.
   useEffect(() => {
-    if (!deviceInfo) return
-    const info = deviceInfo
+    if (!open) return
+    const incoming = account.connection
+    if (!incoming) return
+    setAttempt((prev) => {
+      if (!prev || prev.attempt_id !== incoming.attempt_id) {
+        return isActiveAttempt(incoming) ? incoming : prev
+      }
+      const incomingTime = incoming.updated_at ?? 0
+      const localTime = prev.updated_at ?? 0
+      if (incomingTime < localTime) return prev
+      if (incoming.state === prev.state && incoming.updated_at === prev.updated_at) return prev
+      return incoming
+    })
+  }, [open, account.connection])
+
+  // Local countdown for the attempt TTL. The backend also expires rows, so a
+  // stale tab flips to the expired state at the same wall-clock boundary.
+  useEffect(() => {
+    if (!attempt || !isActiveAttempt(attempt)) return
+    setNowMs(Date.now())
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempt?.attempt_id, attempt?.state])
+
+  const remainingSeconds = attempt
+    ? (attempt.expires_at ? Math.max(0, Math.ceil(attempt.expires_at - nowMs / 1000)) : (attempt.remaining_seconds ?? 0))
+    : 0
+
+  useEffect(() => {
+    if (!attempt || !isActiveAttempt(attempt) || !attempt.expires_at) return
+    if (attempt.expires_at - nowMs / 1000 > 0) return
+    setAttempt((prev) => prev ? {
+      ...prev,
+      state: 'expired',
+      error_code: prev.error_code ?? 'attempt_expired',
+      updated_at: Date.now() / 1000,
+    } : prev)
+    setError(CONNECTION_ERROR_MESSAGES.attempt_expired)
+    setErrorCode('attempt_expired')
+    setErrorId(null)
+  }, [attempt, nowMs])
+
+  function applyAttemptOutcome(view: ConnectionAttempt | PollResponse) {
+    const current = attempt
+    if (!current) return
+    const rawState = 'attempt_state' in view ? view.attempt_state : undefined
+    const accountState = 'state' in view ? view.state : undefined
+    const nextState: ConnectionAttemptState = rawState ?? (
+      accountState === 'connected' ? 'connected'
+        : accountState === 'expired' ? 'expired'
+          : accountState === 'error' ? 'failed'
+            : current.state
+    )
+    const next: ConnectionAttempt = {
+      ...current,
+      state: nextState,
+      expires_at: ('expires_at' in view && view.expires_at) || current.expires_at,
+      remaining_seconds: ('remaining_seconds' in view ? view.remaining_seconds : undefined) ?? current.remaining_seconds,
+      error_code: ('error_code' in view ? view.error_code : undefined) ?? current.error_code,
+      error_detail: ('error_detail' in view ? view.error_detail : undefined)
+        ?? ('detail' in view ? view.detail : undefined) ?? current.error_detail,
+      error_id: ('error_id' in view ? view.error_id : undefined) ?? current.error_id,
+      updated_at: ('updated_at' in view && view.updated_at) || Date.now() / 1000,
+      capabilities: ('capabilities' in view ? view.capabilities : undefined) ?? current.capabilities,
+    }
+    setAttempt(next)
+    if (nextState === 'connected') {
+      setError(null)
+      setErrorCode(null)
+      setErrorId(null)
+      setShowSuccess(true)
+    } else if (!isActiveAttempt(next)) {
+      const failure = attemptFailure(next)
+      setError(failure.message)
+      setErrorCode(failure.code)
+      setErrorId(failure.errorId)
+    }
+  }
+
+  // oauth_device: poll the provider through the persisted attempt until it is
+  // authorized, cancelled, failed, or expires. Works even when reopened after
+  // a reload or server restart.
+  useEffect(() => {
+    if (!attempt || !isActiveAttempt(attempt) || attempt.kind !== 'device') return
+    const current = attempt
     let cancelled = false
     let timer: number | undefined
+    const intervalSeconds = Math.max(1, Number(current.interval) || 5)
+
+    function schedule(ms: number) {
+      if (!cancelled) timer = window.setTimeout(() => void poll(), ms)
+    }
 
     async function poll() {
       try {
-        const res = await api.pollAccount(account.id, info.device_code, info.interval)
+        const res = await api.pollAccount(account.id, current.attempt_id && !current.attempt_id.startsWith('local-')
+          ? { attempt_id: current.attempt_id, interval: intervalSeconds }
+          : { device_code: current.device_code, interval: intervalSeconds })
         if (cancelled) return
-        if (res.state === 'connected') {
-          setShowSuccess(true)
-          return
-        }
-        if (res.state === 'error' || res.state === 'expired') {
-          setError(res.detail || t("Unexpected response from the server."))
-          return
-        }
-        timer = window.setTimeout(() => void poll(), info.interval * 1000)
+        applyAttemptOutcome(res)
+        if (res.state === 'connected' || res.attempt_state === 'connected') return
+        if (res.attempt_state === 'failed' || res.attempt_state === 'expired' || res.attempt_state === 'cancelled') return
+        if (res.state === 'error' || res.state === 'expired') return
+        schedule(intervalSeconds * 1000)
       } catch (err) {
-        if (!cancelled) setError(errorMessage(err))
+        if (cancelled) return
+        if (err instanceof ApiError && err.errorCode === 'rate_limited') {
+          schedule(Math.max(intervalSeconds, 3) * 1000)
+          return
+        }
+        if (err instanceof ApiError && ['attempt_expired', 'expired_token', 'access_denied'].includes(err.errorCode ?? '')) {
+          const failure = connectionErrorText(err)
+          setAttempt((prev) => prev ? { ...prev, state: 'expired', error_code: err.errorCode ?? null, error_id: err.errorId ?? null } : prev)
+          setError(failure.message)
+          setErrorCode(failure.code)
+          setErrorId(failure.errorId)
+          return
+        }
+        const failure = connectionErrorText(err)
+        setError(failure.message)
+        setErrorCode(failure.code)
+        setErrorId(failure.errorId)
+        schedule(intervalSeconds * 1000)
       }
     }
 
-    timer = window.setTimeout(() => void poll(), info.interval * 1000)
+    function retryNow() {
+      if (document.visibilityState !== 'visible' || cancelled) return
+      if (timer !== undefined) window.clearTimeout(timer)
+      void poll()
+    }
+    document.addEventListener('visibilitychange', retryNow)
+
+    timer = window.setTimeout(() => void poll(), intervalSeconds * 1000)
     return () => {
       cancelled = true
+      document.removeEventListener('visibilitychange', retryNow)
       if (timer !== undefined) window.clearTimeout(timer)
     }
-  }, [deviceInfo, account.id])
+  }, [attempt?.attempt_id, attempt?.kind, attempt?.state, account.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // oauth_redirect: the actual OAuth callback lands in the new tab we
-  // opened, not this one, so poll the account list until this account
-  // flips to connected. Continues even if the modal is closed (mirroring
-  // the oauth_device loop above); a fresh connect attempt (new
-  // redirectInfo) resets it. Capped so an abandoned attempt doesn't poll
-  // forever.
+  // oauth_redirect: the OAuth callback finishes in the new tab we opened.
+  // Poll the persisted attempt status (SSE in Accounts also refreshes it).
   useEffect(() => {
-    if (!redirectInfo) return
+    if (!attempt || !isActiveAttempt(attempt) || attempt.kind !== 'redirect') return
+    const current = attempt
     let cancelled = false
     let timer: number | undefined
-    let elapsed = 0
+
+    function schedule() {
+      if (!cancelled) timer = window.setTimeout(() => void poll(), REDIRECT_POLL_INTERVAL_MS)
+    }
 
     async function poll() {
       try {
-        const accounts = await api.getAccounts()
+        if (current.attempt_id && !current.attempt_id.startsWith('local-')) {
+          const view = await api.getConnection(account.id, current.attempt_id)
+          if (cancelled) return
+          applyAttemptOutcome(view)
+          if (!isActiveAttempt(view)) return
+        } else {
+          const accounts = await api.getAccounts()
+          if (cancelled) return
+          const latest = accounts.find((a) => a.id === account.id)
+          if (latest?.state === 'connected' && !latest.authorization_pending &&
+              (!isLastfm || latest.capabilities?.favorites_write)) {
+            setError(null)
+            setErrorCode(null)
+            setErrorId(null)
+            setShowSuccess(true)
+            return
+          }
+        }
+        schedule()
+      } catch (err) {
         if (cancelled) return
-        const current = accounts.find((a) => a.id === account.id)
-        if (current?.state === 'connected' && !current.authorization_pending &&
-            (!isLastfm || current.capabilities?.favorites_write)) {
-          setShowSuccess(true)
+        if (err instanceof ApiError && ['attempt_expired', 'expired_token', 'access_denied'].includes(err.errorCode ?? '')) {
+          const failure = connectionErrorText(err)
+          setAttempt((prev) => prev ? { ...prev, state: err.errorCode === 'access_denied' ? 'failed' : 'expired', error_code: err.errorCode ?? null, error_id: err.errorId ?? null } : prev)
+          setError(failure.message)
+          setErrorCode(failure.code)
+          setErrorId(failure.errorId)
           return
         }
-        elapsed += REDIRECT_POLL_INTERVAL_MS
-        if (elapsed < REDIRECT_POLL_TIMEOUT_MS) timer = window.setTimeout(() => void poll(), REDIRECT_POLL_INTERVAL_MS)
-      } catch (err) {
-        if (!cancelled) setError(errorMessage(err))
+        const failure = connectionErrorText(err)
+        setError(failure.message)
+        setErrorCode(failure.code)
+        setErrorId(failure.errorId)
+        schedule()
       }
     }
+
+    function retryNow() {
+      if (document.visibilityState !== 'visible' || cancelled) return
+      if (timer !== undefined) window.clearTimeout(timer)
+      void poll()
+    }
+    document.addEventListener('visibilitychange', retryNow)
 
     timer = window.setTimeout(() => void poll(), REDIRECT_POLL_INTERVAL_MS)
     return () => {
       cancelled = true
+      document.removeEventListener('visibilitychange', retryNow)
       if (timer !== undefined) window.clearTimeout(timer)
     }
-  }, [redirectInfo, account.id, isLastfm])
+  }, [attempt?.attempt_id, attempt?.kind, attempt?.state, account.id, isLastfm]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function setFieldValue(key: string, value: string) {
     setValues((prev) => ({ ...prev, [key]: value }))
@@ -508,6 +704,8 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
   async function saveAndConnect() {
     setSaving(true)
     setError(null)
+    setErrorCode(null)
+    setErrorId(null)
     try {
       if (!await saveName()) return
       if (setupAccount.fields.length > 0) {
@@ -520,11 +718,41 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
         await api.saveAccountConfig(account.id, payload)
       }
       const res = await api.connectAccount(account.id)
-      if (res.kind === 'redirect') setRedirectInfo(res)
-      else if (res.kind === 'device') setDeviceInfo(res)
-      else setError(t("Unexpected response from the server."))
+      if (res.kind === 'redirect') {
+        setAttempt({
+          attempt_id: res.attempt_id ?? `local-redirect-${Date.now()}`,
+          profile_id: account.id,
+          provider: account.provider,
+          kind: 'redirect',
+          state: res.state ?? 'awaiting_user',
+          expires_at: res.expires_at,
+          remaining_seconds: res.remaining_seconds,
+          url: res.url,
+          redirect_uri: res.redirect_uri,
+        })
+      } else if (res.kind === 'device') {
+        setAttempt({
+          attempt_id: res.attempt_id ?? `local-device-${Date.now()}`,
+          profile_id: account.id,
+          provider: account.provider,
+          kind: 'device',
+          state: res.state ?? 'awaiting_user',
+          expires_at: res.expires_at,
+          remaining_seconds: res.remaining_seconds,
+          user_code: res.user_code,
+          verification_url: res.verification_url,
+          device_code: res.device_code,
+          interval: res.interval,
+          qr_svg: res.qr_svg,
+        })
+      } else {
+        setError(t("Unexpected response from the server."))
+      }
     } catch (err) {
-      setError(errorMessage(err))
+      const failure = connectionErrorText(err)
+      setError(failure.message)
+      setErrorCode(failure.code)
+      setErrorId(failure.errorId)
     } finally {
       setSaving(false)
     }
@@ -534,6 +762,8 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
   async function submitDirect() {
     setSaving(true)
     setError(null)
+    setErrorCode(null)
+    setErrorId(null)
     try {
       if (!await saveName()) return
       const payload = (isLastfm || canKeepBlank) ? Object.fromEntries(setupAccount.fields
@@ -547,9 +777,54 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
       setDirectResult({ state: res.state, detail: res.detail })
       if (res.state === 'connected') setShowSuccess(true)
     } catch (err) {
-      setError(errorMessage(err))
+      const failure = connectionErrorText(err)
+      setError(failure.message)
+      setErrorCode(failure.code)
+      setErrorId(failure.errorId)
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function cancelAttempt() {
+    if (!attempt || !isActiveAttempt(attempt)) return
+    setCancelling(true)
+    setError(null)
+    setErrorCode(null)
+    setErrorId(null)
+    try {
+      if (attempt.attempt_id && !attempt.attempt_id.startsWith('local-')) {
+        const view = await api.cancelConnection(account.id, attempt.attempt_id)
+        setAttempt(view)
+        if (view.state === 'cancelled') {
+          const failure = attemptFailure({ ...view, state: 'cancelled' })
+          setError(failure.message)
+          setErrorCode(failure.code)
+          setErrorId(failure.errorId)
+        }
+      } else {
+        setAttempt({ ...attempt, state: 'cancelled' })
+        setError(t("The connection attempt was cancelled."))
+      }
+    } catch (err) {
+      const failure = connectionErrorText(err)
+      setError(failure.message)
+      setErrorCode(failure.code)
+      setErrorId(failure.errorId)
+    } finally {
+      setCancelling(false)
+    }
+  }
+
+  function retryAttempt() {
+    setAttempt(null)
+    setError(null)
+    setErrorCode(null)
+    setErrorId(null)
+    if (isLastfm) {
+      void (lastfmMode === 'api' ? saveAndConnect() : submitDirect())
+    } else {
+      void saveAndConnect()
     }
   }
 
@@ -569,18 +844,29 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
               <form className="flex flex-col gap-2" onSubmit={event => { event.preventDefault(); void saveName() }}>
                 <div className="flex items-end gap-2">
                   <TextField label={t("Profile label")} value={profileLabel} maxLength={80}
-                    disabled={saving || savingName || Boolean(redirectInfo || deviceInfo)}
+                    disabled={saving || savingName || Boolean(attempt)}
                     aria-invalid={Boolean(nameError)} aria-describedby={nameError ? 'profile-name-error' : undefined}
                     onChange={event => { setProfileLabel(event.target.value); setNameError(null) }} />
                   <Button type="submit" variant="secondary" loading={savingName}
-                    disabled={saving || !label || label === savedName.label || Boolean(redirectInfo || deviceInfo)}>
+                    disabled={saving || !label || label === savedName.label || Boolean(attempt)}>
                     {t("Save")}
                   </Button>
                 </div>
                 {nameError && <p id="profile-name-error" role="alert" className="text-xs text-danger">{nameError}</p>}
               </form>
             )}
-            {error && <p className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+            {error && !attempt && (
+              <div role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">
+                <p>{error}</p>
+                {(errorCode || errorId) && (
+                  <p className="mt-1 break-all font-mono text-[11px] opacity-80">
+                    {errorCode && <span>{t("Error code: {{code}}", { code: errorCode })}</span>}
+                    {errorCode && errorId && ' · '}
+                    {errorId && <span>{t("Error ID: {{id}}", { id: errorId })}</span>}
+                  </p>
+                )}
+              </div>
+            )}
 
             {isLastfm && (
               <>
@@ -588,7 +874,7 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
                   {(['api', 'public'] as const).map((mode) => (
                     <Button key={mode} size="sm" variant={lastfmMode === mode ? 'primary' : 'secondary'}
                       aria-pressed={lastfmMode === mode} disabled={saving}
-                      onClick={() => { setLastfmMode(mode); setRedirectInfo(null); setDirectResult(null); setError(null) }}>
+                      onClick={() => { setLastfmMode(mode); setAttempt(null); setDirectResult(null); setError(null); setErrorCode(null); setErrorId(null) }}>
                       {{ api: t("API authorization"), public: t("Public history") }[mode]}
                     </Button>
                   ))}
@@ -596,7 +882,12 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
                 {directResult && directResult.state !== 'connected' && (
                   <p role="alert" className="rounded-control bg-warning-soft px-3 py-2 text-sm text-warning">{directResult.detail}</p>
                 )}
-                {redirectInfo ? <RedirectStep info={redirectInfo} /> : (
+                {attempt ? (
+                  <ConnectionAttemptPanel attempt={attempt} remainingSeconds={remainingSeconds}
+                    error={error} errorCode={errorCode} errorId={errorId}
+                    cancelling={cancelling} onCancel={() => void cancelAttempt()}
+                    onRetry={retryAttempt} />
+                ) : (
                   <FieldsStep account={setupAccount} values={values} onChange={setFieldValue}
                     disabled={saving || requiredMissing} loading={saving}
                     onSubmit={() => void (lastfmMode === 'api' ? saveAndConnect() : submitDirect())}
@@ -615,14 +906,17 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
               </>
             )}
 
-            {isSoundCloud && (
+            {isSoundCloud && !attempt && (
               <NoQuotaModeSection account={account} onChanged={onChanged}
                 onConnected={() => setShowSuccess(true)} beforeConnect={saveName} />
             )}
 
             {!isLastfm && !(isSoundCloud && account.browser_mode) && account.auth_kind === 'oauth_redirect' &&
-              (redirectInfo ? (
-                <RedirectStep info={redirectInfo} />
+              (attempt ? (
+                <ConnectionAttemptPanel attempt={attempt} remainingSeconds={remainingSeconds}
+                  error={error} errorCode={errorCode} errorId={errorId}
+                  cancelling={cancelling} onCancel={() => void cancelAttempt()}
+                  onRetry={retryAttempt} />
               ) : (
                 <FieldsStep
                   account={account}
@@ -631,13 +925,16 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
                   disabled={saving || requiredMissing}
                   loading={saving}
                   onSubmit={() => void saveAndConnect()}
-                  submitLabel={t("Save and continue")}
+                  submitLabel={setupAccount.fields.length === 0 ? t("Connect") : t("Save and continue")}
                 />
               ))}
 
             {account.auth_kind === 'oauth_device' &&
-              (deviceInfo ? (
-                <DeviceStep info={deviceInfo} />
+              (attempt ? (
+                <ConnectionAttemptPanel attempt={attempt} remainingSeconds={remainingSeconds}
+                  error={error} errorCode={errorCode} errorId={errorId}
+                  cancelling={cancelling} onCancel={() => void cancelAttempt()}
+                  onRetry={retryAttempt} />
               ) : (
                 <FieldsStep
                   account={account}
@@ -646,7 +943,7 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
                   disabled={saving || requiredMissing}
                   loading={saving}
                   onSubmit={() => void saveAndConnect()}
-                  submitLabel={t("Save and continue")}
+                  submitLabel={setupAccount.fields.length === 0 ? t("Connect") : t("Save and continue")}
                 />
               ))}
 
@@ -675,7 +972,7 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
               </>
             )}
 
-            {['ytmusic', 'lastfm'].includes(account.provider) &&
+            {['ytmusic', 'lastfm'].includes(account.provider) && !attempt &&
               <NoQuotaModeSection account={account} onChanged={onChanged} beforeConnect={saveName} />}
           </>
         )}
@@ -1182,53 +1479,148 @@ function NoQuotaModeSection({ account, onChanged, onConnected, beforeConnect }: 
   )
 }
 
-function RedirectStep({ info }: { info: ConnectRedirectResponse }) {
+function ConnectionAttemptPanel({
+  attempt,
+  remainingSeconds,
+  error,
+  errorCode,
+  errorId,
+  cancelling,
+  onCancel,
+  onRetry,
+}: {
+  attempt: ConnectionAttempt
+  remainingSeconds: number
+  error: string | null
+  errorCode: string | null
+  errorId: string | null
+  cancelling: boolean
+  onCancel: () => void
+  onRetry: () => void
+}) {
   useTranslation()
+  const active = isActiveAttempt(attempt)
+  const terminal = !active
+  const qrSrc = attempt.qr_svg
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(attempt.qr_svg)}`
+    : null
+  const interval = Math.max(1, Number(attempt.interval) || 5)
+  const cancelled = attempt.state === 'cancelled'
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="rounded-control border border-border p-3">
-        <p className="text-sm font-medium text-text-2">{t("First, whitelist this exact redirect URI in your app's dashboard:")}</p>
-        <div className="mt-2 flex items-center gap-2">
-          <code className="min-w-0 flex-1 truncate rounded-chip bg-inset px-2 py-1.5 font-mono text-xs text-text-2">
-            {info.redirect_uri}
-          </code>
-          <CopyButton value={info.redirect_uri} />
-        </div>
-      </div>
-      <p className="text-sm text-text-3">
-        {t("Once that's saved on their side, continue to sign in. It opens in a new tab, so come back to this one when you're done; it picks up the connection automatically.")}
-      </p>
-      <div className="flex justify-end">
-        <LinkButton href={info.url} target="_blank" rel="noopener noreferrer">
-          {t("Continue to sign in")}
-        </LinkButton>
-      </div>
-    </div>
-  )
-}
+      {active && (
+        <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-medium text-text-3" aria-label={t("Connection steps")}>
+          <li className="rounded-chip bg-inset px-2 py-0.5 text-text-2">{t("1. Get the code")}</li>
+          <li aria-hidden="true">→</li>
+          <li className="rounded-chip bg-inset px-2 py-0.5">{t("2. Confirm in the service")}</li>
+          <li aria-hidden="true">→</li>
+          <li className="rounded-chip bg-inset px-2 py-0.5">{t("3. Done")}</li>
+        </ol>
+      )}
 
-function DeviceStep({ info }: { info: ConnectDeviceResponse }) {
-  useTranslation()
-  return (
-    <div className="flex flex-col items-center gap-4 text-center">
-      <p className="text-sm text-text-2">{t("Open the link below on any device and enter this code:")}</p>
-      <div className="flex w-full flex-col items-center gap-2 rounded-control border border-border bg-inset p-4">
-        <span className="break-all font-mono text-[26px] font-semibold tracking-[0.18em] text-text sm:text-[30px] sm:tracking-[0.22em]">
-          {info.user_code}
-        </span>
-        <CopyButton value={info.user_code} />
-      </div>
-      <LinkButton href={info.verification_url} target="_blank" rel="noopener noreferrer">
-        {t("Open the sign-in page")}
-      </LinkButton>
-      <p className="flex items-center gap-2 text-xs text-text-3">
-        <Spinner className="size-3.5 shrink-0" />
-        {t('Waiting for authorization, checking automatically every {{count, number}} second.', {
-          count: info.interval,
-          defaultValue_one: 'Waiting for authorization, checking automatically every {{count, number}} second.',
-          defaultValue_other: 'Waiting for authorization, checking automatically every {{count, number}} seconds.',
-        })}
-      </p>
+      {attempt.kind === 'device' && !terminal && (
+        <div className="flex flex-col items-center gap-4 text-center">
+          <p className="text-sm text-text-2">{t("Scan the QR code with your phone, or open the sign-in page on any device and enter this code:")}</p>
+          {qrSrc && (
+            <div className="rounded-card border border-border bg-white p-3">
+              <img
+                src={qrSrc}
+                alt={t("QR code for the sign-in page")}
+                width={208}
+                height={208}
+                className="mx-auto block size-40 touch-manipulation sm:size-52"
+              />
+            </div>
+          )}
+          <div className="flex w-full max-w-xs flex-col items-center gap-2 rounded-control border border-border bg-inset p-4">
+            <span className="break-all font-mono text-[26px] font-semibold tracking-[0.12em] text-text sm:text-[30px] sm:tracking-[0.18em]" dir="ltr">
+              {attempt.user_code}
+            </span>
+            {attempt.user_code && <CopyButton value={attempt.user_code} label={t("Copy code")} />}
+          </div>
+          {attempt.verification_url && (
+            <LinkButton href={attempt.verification_url} target="_blank" rel="noopener noreferrer" className="w-full max-w-xs justify-center">
+              {t("Open the sign-in page")}
+            </LinkButton>
+          )}
+          <p className="flex flex-wrap items-center justify-center gap-1.5 text-xs text-text-3" role="status">
+            <Spinner className="size-3.5 shrink-0" />
+            {t("Waiting for authorization, checking automatically every {{count, number}} second.", {
+              count: interval,
+              defaultValue_one: 'Waiting for authorization, checking automatically every {{count, number}} second.',
+              defaultValue_other: 'Waiting for authorization, checking automatically every {{count, number}} seconds.',
+            })}
+          </p>
+        </div>
+      )}
+
+      {attempt.kind === 'redirect' && !terminal && (
+        <div className="flex flex-col gap-4">
+          {attempt.redirect_uri && (
+            <div className="rounded-control border border-border p-3">
+              <p className="text-sm font-medium text-text-2">{t("First, whitelist this exact redirect URI in your app's dashboard:")}</p>
+              <div className="mt-2 flex items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded-chip bg-inset px-2 py-1.5 font-mono text-xs text-text-2" dir="ltr">
+                  {attempt.redirect_uri}
+                </code>
+                <CopyButton value={attempt.redirect_uri} />
+              </div>
+            </div>
+          )}
+          <p className="text-sm text-text-3">
+            {t("Once that's saved on their side, continue to sign in. It opens in a new tab, so come back to this one when you're done; it picks up the connection automatically.")}
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            {attempt.url ? (
+              <LinkButton href={attempt.url} target="_blank" rel="noopener noreferrer" className="w-full justify-center sm:w-auto">
+                {t("Continue to sign in")}
+              </LinkButton>
+            ) : <span />}
+          </div>
+          <p className="flex items-center gap-2 text-xs text-text-3" role="status">
+            <Spinner className="size-3.5 shrink-0" />
+            {t("Waiting for sign-in confirmation…")}
+          </p>
+        </div>
+      )}
+
+      {active && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-text-3">
+          <span role="timer" aria-live="off" className="font-mono">
+            {t("Expires in {{time}}", { time: formatRemaining(remainingSeconds) })}
+          </span>
+          <Button variant="secondary" size="sm" loading={cancelling} onClick={onCancel}>
+            {t("Cancel")}
+          </Button>
+        </div>
+      )}
+
+      {terminal && (
+        <div className="flex flex-col gap-3">
+          {attempt.state === 'exchanging' ? null : (
+            <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">
+              {cancelled ? t("The connection attempt was cancelled.") : error || attemptFailure(attempt).message}
+            </p>
+          )}
+          {(errorCode || errorId || attempt.error_code || attempt.error_id) && (
+            <p className="break-all font-mono text-[11px] text-text-3">
+              {(errorCode ?? attempt.error_code) && <span>{t("Error code: {{code}}", { code: errorCode ?? attempt.error_code ?? '' })}</span>}
+              {(errorCode ?? attempt.error_code) && (errorId ?? attempt.error_id) && ' · '}
+              {(errorId ?? attempt.error_id) && <span>{t("Error ID: {{id}}", { id: errorId ?? attempt.error_id ?? '' })}</span>}
+            </p>
+          )}
+          <Button onClick={onRetry} className="w-full sm:w-fit">
+            {t("Try again")}
+          </Button>
+        </div>
+      )}
+
+      {active && error && (
+        <p role="alert" className="rounded-control bg-warning-soft px-3 py-2 text-xs text-warning">
+          {error}
+        </p>
+      )}
     </div>
   )
 }
