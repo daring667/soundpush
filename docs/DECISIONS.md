@@ -256,7 +256,7 @@ Short records of decisions that change SoundPush's architecture.
   to the running multi-user app and no way to proxy requests on GitHub Pages).
 - **Decision:** `site/` now contains only `index.html`, `404.html` and a short
   `README.md`. Both pages redirect to the main production site
-  (`https://homeserver.tail4f778c.ts.net:8443/`) with `<meta http-equiv="refresh">`
+  (`https://soundpush.tail4f778c.ts.net:8443/`) with `<meta http-equiv="refresh">`
   and a JavaScript `location.replace()` fallback, plus a visible link and
   `noindex`. GitHub Pages does not support server-side (HTTP 301/308) redirects
   or proxying, so this client-side redirect is the supported approach. The
