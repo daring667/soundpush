@@ -58,6 +58,10 @@ def test_alert_config_reads_environment_and_is_disabled_by_default():
     assert default.active is False
     assert default.min_level == "error"
     assert default.cooldown_seconds == 900
+    assert default.public_base_url == ""
+
+    with_base = AlertConfig.from_env({"SOUNDPUSH_PUBLIC_BASE_URL": "https://example.com/"})
+    assert with_base.public_base_url == "https://example.com"
 
     config = AlertConfig.from_env({
         "TELEGRAM_BOT_TOKEN": TOKEN,
@@ -176,6 +180,30 @@ def test_format_alert_text_redacts_fields_and_uses_russian_repeats():
 
     huge = format_alert_text({**event, "message": "x" * 10000})
     assert len(huge) <= 4096
+
+
+def test_format_alert_text_uses_almaty_time_and_deep_links():
+    from datetime import datetime, timedelta, timezone
+
+    ts = 1_700_000_000.0
+    event = {
+        "id": 1, "ts": ts, "level": "error", "error_code": "provider_unavailable",
+        "error_id": "e42a63f7e45d", "user_id": "usr_1aa68f6a5901", "user_login": "Darling",
+        "provider": "ytmusic", "route": "/api/playlists", "method": "GET", "status_code": 502,
+        "message": "YouTube Music could not load playlists right now.",
+    }
+    base = "https://homeserver.tail4f778c.ts.net:8443"
+
+    linked = format_alert_text(event, base_url=base)
+    expected_when = datetime.fromtimestamp(ts, timezone(timedelta(hours=5))).strftime("%Y-%m-%d %H:%M:%S")
+    assert f"когда: {expected_when} +05:00" in linked
+    assert "ссылки: " in linked
+    assert f"{base}/admin/users/usr_1aa68f6a5901" in linked
+    assert f"{base}/admin/errors/e42a63f7e45d" in linked
+
+    # Without a public base URL the links line is omitted entirely.
+    plain = format_alert_text(event)
+    assert "ссылки:" not in plain
 
 
 def test_alert_service_sends_first_suppresses_repeats_flushes_and_survives_restart(tmp_path):

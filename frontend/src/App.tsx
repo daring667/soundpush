@@ -34,6 +34,8 @@ export default function App() {
         <Route path="/mappings" element={<ResolveMappings />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/admin" element={<Admin />} />
+        <Route path="/admin/users/:userId" element={<Admin />} />
+        <Route path="/admin/errors/:errorId" element={<Admin />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </ProfileShell>

@@ -8,7 +8,9 @@ returned by the API or written to logs:
 * ``SOUNDPUSH_ALERTS_ENABLED=1`` — opt-in switch (off by default);
 * ``TELEGRAM_ALERTS_MIN_LEVEL`` — minimum level to notify (default ``error``);
 * ``SOUNDPUSH_ALERTS_COOLDOWN_SECONDS`` — per-fingerprint aggregation window
-  (default 900 seconds).
+  (default 900 seconds);
+* ``SOUNDPUSH_PUBLIC_BASE_URL`` — optional public origin used to build deep
+  links to the admin user card and error journal (omit to hide links).
 
 The service keeps its cursor, cooldown window and pending repeats in
 ``data/alerts.db`` so restarts neither duplicate sent alerts nor forget the
@@ -26,7 +28,7 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -58,6 +60,10 @@ _LEVEL_ICON = {
     "critical": "🔴",
 }
 
+# Almaty (Asia/Almaty) is UTC+5 year-round with no DST, so a fixed offset is
+# correct and avoids a tzdata dependency inside the container.
+ALMATY_TZ = timezone(timedelta(hours=5))
+
 
 class AlertSendError(RuntimeError):
     """Telegram delivery failed; the message is already safe to show."""
@@ -72,6 +78,7 @@ class AlertConfig:
     cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
     api_base_url: str = "https://api.telegram.org"
     poll_seconds: float = DEFAULT_POLL_SECONDS
+    public_base_url: str = ""
 
     @property
     def configured(self) -> bool:
@@ -103,6 +110,7 @@ class AlertConfig:
             cooldown = DEFAULT_COOLDOWN_SECONDS
         api_base = str(env.get("TELEGRAM_API_BASE_URL", "") or "https://api.telegram.org").strip()
         api_base = api_base.rstrip("/") or "https://api.telegram.org"
+        public_base = str(env.get("SOUNDPUSH_PUBLIC_BASE_URL", "") or "").strip().rstrip("/")
         try:
             poll = float(env.get("SOUNDPUSH_ALERTS_POLL_SECONDS", DEFAULT_POLL_SECONDS))
         except (TypeError, ValueError):
@@ -117,6 +125,7 @@ class AlertConfig:
             cooldown_seconds=cooldown,
             api_base_url=api_base,
             poll_seconds=poll,
+            public_base_url=public_base,
         )
 
 
@@ -145,22 +154,31 @@ def _plural_ru(count: int) -> str:
 
 
 def _format_when(ts: float) -> str:
-    local = datetime.fromtimestamp(float(ts)).astimezone()
-    offset = local.strftime("%z")
-    suffix = f" {offset[:3]}:{offset[3:]}" if len(offset) == 5 else ""
-    return local.strftime("%Y-%m-%d %H:%M:%S") + suffix
+    local = datetime.fromtimestamp(float(ts), ALMATY_TZ)
+    return local.strftime("%Y-%m-%d %H:%M:%S") + " +05:00"
 
 
-def format_alert_text(event: dict, *, repeats: int = 1, aggregate: bool = False) -> str:
+def _admin_url(base_url: str, path: str) -> str:
+    """Build a deep link into the admin UI from a configured public base URL."""
+    if not base_url:
+        return ""
+    return f"{base_url.rstrip('/')}/{path.lstrip('/')}"
+
+
+def format_alert_text(
+    event: dict, *, repeats: int = 1, aggregate: bool = False, base_url: str = "",
+) -> str:
     """Render one redacted, Telegram-sized alert from a stored error event."""
     level = str(event.get("level") or "error").lower()
     icon = _LEVEL_ICON.get(level, "🔴")
     error_code = redact_text(str(event.get("error_code") or "internal"))[:120]
     error_id = str(event.get("error_id") or "")
+    user_id = str(event.get("user_id") or "")
+    user_display = event.get("user_login") or user_id or "—"
     lines = [
         f"{icon} SoundPush: {level.upper()}",
         f"код: {error_code} (error_id={error_id or '—'})",
-        f"пользователь: {event.get('user_login') or event.get('user_id') or '—'}",
+        f"пользователь: {user_display}",
     ]
     service = str(event.get("provider") or "—")
     if event.get("profile_id"):
@@ -187,6 +205,17 @@ def format_alert_text(event: dict, *, repeats: int = 1, aggregate: bool = False)
         lines.append(f"повторов: {repeats} (ещё {repeats} {_plural_ru(repeats)})")
     else:
         lines.append(f"повторов: {repeats}")
+
+    # Deep links to the admin user card and the error journal (only when a
+    # public base URL is configured, and never with secret-bearing parameters).
+    links = []
+    if base_url and user_id:
+        links.append(_admin_url(base_url, f"admin/users/{user_id}"))
+    if base_url and error_id:
+        links.append(_admin_url(base_url, f"admin/errors/{error_id}"))
+    if links:
+        lines.append("ссылки: " + " · ".join(links))
+
     text = redact_text("\n".join(lines))
     if len(text) > MAX_TELEGRAM_TEXT:
         text = text[:MAX_TELEGRAM_TEXT - 1].rstrip() + "…"
@@ -599,7 +628,9 @@ class AlertService:
                 self._drop_pending(fingerprint)
                 continue
             repeats = len(pending)
-            text = format_alert_text(event, repeats=repeats, aggregate=True)
+            text = format_alert_text(
+                event, repeats=repeats, aggregate=True, base_url=self.config.public_base_url,
+            )
             try:
                 self._send(text)
             except Exception as exc:
@@ -628,7 +659,9 @@ class AlertService:
         pending = self._pending_rows(fingerprint_value) if state is not None else []
         ids = [int(item["event_row_id"]) for item in pending] + [int(event["id"])]
         repeats = len(ids)
-        text = format_alert_text(event, repeats=repeats, aggregate=repeats > 1)
+        text = format_alert_text(
+            event, repeats=repeats, aggregate=repeats > 1, base_url=self.config.public_base_url,
+        )
         try:
             self._send(text)
         except Exception as exc:

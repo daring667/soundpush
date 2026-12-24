@@ -20,6 +20,7 @@ import type { AdminErrorEvent, AdminUserSummary } from '@/types'
 interface AdminErrorsPanelProps {
   users: AdminUserSummary[]
   onInspectUser: (userId: string) => void
+  initialErrorId?: string
 }
 
 const PERIOD_SECONDS: Record<string, number | null> = {
@@ -46,14 +47,14 @@ function formatTimestamp(ts: number): string {
   return formatDateTime(ts * 1000, { dateStyle: 'medium', timeStyle: 'medium' })
 }
 
-export function AdminErrorsPanel({ users, onInspectUser }: AdminErrorsPanelProps) {
+export function AdminErrorsPanel({ users, onInspectUser, initialErrorId }: AdminErrorsPanelProps) {
   useTranslation()
   const [level, setLevel] = useState('')
   const [provider, setProvider] = useState('')
   const [userId, setUserId] = useState('')
-  const [period, setPeriod] = useState('24h')
-  const [fromTs, setFromTs] = useState<number | undefined>(() => periodFrom('24h'))
-  const [search, setSearch] = useState('')
+  const [period, setPeriod] = useState(initialErrorId ? 'all' : '24h')
+  const [fromTs, setFromTs] = useState<number | undefined>(() => (initialErrorId ? undefined : periodFrom('24h')))
+  const [search, setSearch] = useState(initialErrorId ?? '')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [fingerprint, setFingerprint] = useState('')
   const [page, setPage] = useState(1)

@@ -1,5 +1,6 @@
 import { t, useTranslation } from '@/i18n'
 import { useState } from 'react'
+import { useParams } from 'react-router-dom'
 import useSWR from 'swr'
 import { LuEye, LuLock, LuLockOpen, LuTrash2, LuUserCheck } from 'react-icons/lu'
 
@@ -22,11 +23,12 @@ import type { AdminUserSummary } from '@/types'
 export default function Admin() {
   useTranslation()
   const { user: currentUser } = useOwnerSignIn()
-  const [inspectingId, setInspectingId] = useState<string | null>(null)
+  const { userId, errorId } = useParams<'userId' | 'errorId'>()
+  const [inspectingId, setInspectingId] = useState<string | null>(userId ?? null)
   const [deletingUser, setDeletingUser] = useState<AdminUserSummary | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [tab, setTab] = useState<'users' | 'errors'>('users')
+  const [tab, setTab] = useState<'users' | 'errors'>(errorId ? 'errors' : 'users')
 
   const isAdmin = currentUser?.role === 'admin'
   const { data, error, isLoading, mutate } = useSWR(
@@ -208,7 +210,11 @@ export default function Admin() {
           )}
         </>
       ) : (
-        <AdminErrorsPanel users={users} onInspectUser={setInspectingId} />
+        <AdminErrorsPanel
+          users={users}
+          onInspectUser={setInspectingId}
+          initialErrorId={errorId}
+        />
       )}
 
       {inspectingId && (
