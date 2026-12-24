@@ -117,8 +117,8 @@ Abre **Ajustes → General → INICIO DE SESIÓN DEL PROPIETARIO** y elige **Con
 | | |
 | --- | --- |
 | [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | Alojamiento administrado con disco persistente. Define el usuario y la contraseña del propietario en el instalador. Render cobra por el servidor y el almacenamiento. |
-| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | En One-Click Apps → Template, pega la plantilla, configura las credenciales del propietario y activa HTTPS después del despliegue. |
-| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | En Docker Standalone, añade una pila, sube el archivo y configura las credenciales del propietario y la dirección del servidor en sus variables de entorno. |
+| [CapRover](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/caprover.yml) | En One-Click Apps → Template, pega la plantilla, configura las credenciales del propietario y activa HTTPS después del despliegue. |
+| [Portainer](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/portainer.yml) | En Docker Standalone, añade una pila, sube el archivo y configura las credenciales del propietario y la dirección del servidor en sus variables de entorno. |
 
 <a id="app-language"></a>
 

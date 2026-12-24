@@ -117,8 +117,8 @@ uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http:/
 | | |
 | --- | --- |
 | [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | Управляемый хостинг с постоянным диском. Задайте имя пользователя и пароль владельца при установке. Render взимает плату за вычисления и хранилище. |
-| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | В разделе One-Click Apps → Template вставьте шаблон, укажите учётные данные владельца и включите HTTPS после развёртывания. |
-| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | В Docker Standalone добавьте стек, загрузите файл и задайте учётные данные владельца и адрес хоста в переменных окружения. |
+| [CapRover](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/caprover.yml) | В разделе One-Click Apps → Template вставьте шаблон, укажите учётные данные владельца и включите HTTPS после развёртывания. |
+| [Portainer](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/portainer.yml) | В Docker Standalone добавьте стек, загрузите файл и задайте учётные данные владельца и адрес хоста в переменных окружения. |
 
 <a id="app-language"></a>
 

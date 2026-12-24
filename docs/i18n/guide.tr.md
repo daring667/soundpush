@@ -117,8 +117,8 @@ Kullanıcı adı ve parola istemek için **Ayarlar → Genel → SAHİP OTURUMU*
 | | |
 | --- | --- |
 | [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | Kalıcı diskli yönetilen barındırma. Kurulum sihirbazında bir sahip kullanıcı adı ve parola belirle. Render, sunucu ve depolama için ücret alır. |
-| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | One-Click Apps → Template bölümünde şablonu yapıştır, sahip bilgilerini gir ve dağıtımdan sonra HTTPS’yi aç. |
-| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | Docker Standalone’da bir yığın ekle, dosyayı yükle ve ortam değişkenlerinde sahip bilgileriyle sunucu adresini belirle. |
+| [CapRover](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/caprover.yml) | One-Click Apps → Template bölümünde şablonu yapıştır, sahip bilgilerini gir ve dağıtımdan sonra HTTPS’yi aç. |
+| [Portainer](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/portainer.yml) | Docker Standalone’da bir yığın ekle, dosyayı yükle ve ortam değişkenlerinde sahip bilgileriyle sunucu adresini belirle. |
 
 <a id="app-language"></a>
 

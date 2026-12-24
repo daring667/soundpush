@@ -117,8 +117,8 @@ Untuk mewajibkan nama pengguna dan kata sandi, buka **Pengaturan → Umum → LO
 | | |
 | --- | --- |
 | [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | Hosting terkelola dengan disk persisten. Tentukan nama pengguna dan kata sandi pemilik di penginstal. Render mengenakan biaya untuk server dan penyimpanan. |
-| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | Di One-Click Apps → Template, tempel templat, atur kredensial pemilik, dan aktifkan HTTPS setelah penerapan. |
-| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | Pada Docker Standalone, tambahkan stack, unggah berkas, lalu atur kredensial pemilik dan alamat host di variabel lingkungannya. |
+| [CapRover](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/caprover.yml) | Di One-Click Apps → Template, tempel templat, atur kredensial pemilik, dan aktifkan HTTPS setelah penerapan. |
+| [Portainer](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/portainer.yml) | Pada Docker Standalone, tambahkan stack, unggah berkas, lalu atur kredensial pemilik dan alamat host di variabel lingkungannya. |
 
 <a id="app-language"></a>
 

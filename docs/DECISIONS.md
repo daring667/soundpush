@@ -247,3 +247,25 @@ Short records of decisions that change SoundPush's architecture.
   new failures and one aggregated follow-up instead of spam, can verify
   delivery from the admin UI, and can detect a dead container/Funnel through
   the external healthcheck. Stage 4 external log stacks remain optional.
+
+## ADR-007: GitHub Pages redirects to the main SoundPush site
+
+- **Status:** accepted (2026-12-24)
+- **Context:** the static showcase at `https://daring667.github.io/soundpush/`
+  was an outdated upstream landing page (unsupported services, no entry point
+  to the running multi-user app and no way to proxy requests on GitHub Pages).
+- **Decision:** `site/` now contains only `index.html`, `404.html` and a short
+  `README.md`. Both pages redirect to the main production site
+  (`https://homeserver.tail4f778c.ts.net:8443/`) with `<meta http-equiv="refresh">`
+  and a JavaScript `location.replace()` fallback, plus a visible link and
+  `noindex`. GitHub Pages does not support server-side (HTTP 301/308) redirects
+  or proxying, so this client-side redirect is the supported approach. The
+  previous build script, generated `site/dist`, fonts, search/IndexNow scripts,
+  Cloudflare Worker config and showcase source were removed. `pages.yml` now
+  publishes `site/` directly without Node/pnpm and runs only when `site/` or the
+  workflow changes. Installer/template links in the docs now point at
+  `raw.githubusercontent.com` instead of the removed Pages assets.
+- **Consequences:** the old public URL keeps working and sends visitors to the
+  live app; no stale showcase content or unsupported-service claims remain on
+  Pages. `site/README.md` documents how to update the target if the main URL
+  changes.

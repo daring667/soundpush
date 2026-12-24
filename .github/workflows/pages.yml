@@ -5,18 +5,6 @@ on:
     branches: [main]
     paths:
       - 'site/**'
-      - 'scripts/install.sh'
-      - 'scripts/install.ps1'
-      - 'deploy/caprover.yml'
-      - 'deploy/portainer.yml'
-      - 'README.md'
-      - 'promo/cues.json'
-      - 'frontend/package.json'
-      - 'frontend/pnpm-lock.yaml'
-      - 'frontend/pnpm-workspace.yaml'
-      - 'frontend/src/assets/providers/**'
-      - 'frontend/src/i18n/languages.ts'
-      - '.github/assets/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -38,26 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 11.5.1
-          standalone: true
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
-      - name: Install frontend dependencies
-        run: pnpm -C frontend install --frozen-lockfile
-
-      - name: Build site
-        run: node site/build.mjs
-
       - uses: actions/configure-pages@v6
 
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: site/dist
+          path: site
 
       - name: Deploy to GitHub Pages
         id: deployment

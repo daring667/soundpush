@@ -117,8 +117,8 @@ uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http:/
 | | |
 | --- | --- |
 | [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | Dịch vụ lưu trữ được quản lý với ổ đĩa bền vững. Đặt tên người dùng và mật khẩu chủ sở hữu trong trình cài đặt. Render tính phí máy chủ và lưu trữ. |
-| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | Trong One-Click Apps → Template, dán mẫu, đặt thông tin đăng nhập chủ sở hữu và bật HTTPS sau khi triển khai. |
-| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | Trên Docker Standalone, thêm một stack, tải tệp lên và đặt thông tin đăng nhập chủ sở hữu cùng địa chỉ máy chủ trong biến môi trường. |
+| [CapRover](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/caprover.yml) | Trong One-Click Apps → Template, dán mẫu, đặt thông tin đăng nhập chủ sở hữu và bật HTTPS sau khi triển khai. |
+| [Portainer](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/portainer.yml) | Trên Docker Standalone, thêm một stack, tải tệp lên và đặt thông tin đăng nhập chủ sở hữu cùng địa chỉ máy chủ trong biến môi trường. |
 
 <a id="app-language"></a>
 

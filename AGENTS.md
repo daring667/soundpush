@@ -7,7 +7,7 @@
 
 Продуктовый контекст и стоп-правила — в `../SOUNDPUSH_BUILD_PROMPT.md` и `../docs/PLAN_REVIEW.md`,
 план интеграции Яндекса — `../docs/PLAN_SOUNDPUSH_YANDEX.md`. Архитектуру Celery/SSE/PostgreSQL
-из этих документов не тащить: фактическая архитектура ниже и в `docs/DECISIONS.md` (ADR-001…ADR-006).
+из этих документов не тащить: фактическая архитектура ниже и в `docs/DECISIONS.md` (ADR-001…ADR-007).
 
 ## Карта репозитория
 
@@ -55,19 +55,21 @@ tests/                            pytest-сьют (fakes/fixtures, без жив
   test_release_notes.py           интеграционные тесты генератора релизных заметок на временных git-репо
   test_observability.py           JSON-логи/редакция, error_events, RequestContext, /api/admin/errors*
   test_alerts.py                  Telegram-алерты: конфиг, ретраи/формат, cooldown/агрегация, рестарт, /api/admin/alerts*
+  test_site_redirect.py            GitHub Pages site/ — только редирект на основной сайт (meta refresh + JS)
 docs/
-  DECISIONS.md                    ADR-001 (мультиюзер), ADR-002 (четыре сервиса), ADR-003 (ops), ADR-004 (Connection Center), ADR-005 (observability B1), ADR-006 (Telegram-алерты)
+  DECISIONS.md                    ADR-001 (мультиюзер), ADR-002 (четыре сервиса), ADR-003 (ops), ADR-004 (Connection Center), ADR-005 (observability B1), ADR-006 (Telegram-алерты), ADR-007 (Pages → основной сайт)
   providers/yandex-music.md       Проверенные факты об API Яндекса
   adding-a-provider.md, i18n/, plans/, design/, releases.md, ...
 .github/
   workflows/ci.yml                test + frontend (lint/i18n/unit/build/e2e) + release на push в main
   workflows/docker-publish.yml    сборка/публикация образа в GHCR
-  workflows/pages.yml             публикация статической витрины site/ на GitHub Pages
+  workflows/pages.yml             публикация site/ (минимальный редирект на основной сайт) на GitHub Pages
   release_notes.py                версия/теги/заметки релиза по first-parent истории main
   release-notes/*.md              курируемые фрагменты заметок (подхватываются при добавлении в коммит)
   publish-release.sh              аттестация архива и публикация GitHub Release
 scripts/                          build/install/live_confidence.py (живые проверки — вручную), healthcheck_alert.py (внешний healthcheck → Telegram)
-promo/, site/                     Маркетинговая статическая витрина (не сам web-интерфейс приложения)
+site/                             GitHub Pages: index.html/404.html — только редирект на основной сайт (без сборки)
+promo/                            Remotion-исходники промо-видео (в Pages не собирается)
 ```
 
 **Пути:** репозиторий лежит в `soundpush/` относительно `../AGENTS.md`; внутри него Python-пакет
@@ -333,9 +335,10 @@ pnpm -C frontend exec playwright install chromium
     GitHub Release с тегом `vX.Y.Z`, ассетами `.tar.gz` и `.sigstore.json`. Не переписывать
     опубликованный тег. Изменения только в `.github/`/tests релиз не публикуют.
 - `docker-publish.yml` публикует образ в `ghcr.io/daring667/soundpush` (latest, semver, sha).
-- `pages.yml` публикует статическую витрину `site/` на `https://daring667.github.io/soundpush/`.
-  Витрина — не сам app-интерфейс; её обновление (кнопка на Funnel-URL и список 4 сервисов)
-  отложено до решения пользователя.
+- `pages.yml` публикует `site/` на `https://daring667.github.io/soundpush/` — это минимальный
+  клиентский редирект (`meta refresh` + `location.replace`) на основной сайт
+  `https://homeserver.tail4f778c.ts.net:8443/` (`index.html`, `404.html`, `noindex`). GitHub Pages
+  не умеет HTTP 301/308 и проксирование; старая витрина, её сборка и ассеты удалены (ADR-007).
 
 ## Connection Center (Этап 1 плана авторизации)
 
@@ -381,7 +384,7 @@ pnpm -C frontend exec playwright install chromium
 - Локальные проверки после Этапа 1: `pytest tests/ -q` — **2645 passed, 1 skipped**;
   `pnpm -C frontend lint`, `i18n:check` (16 языков, 1670 сообщений), `test:unit` (23),
   `build`, `test:e2e` (включая `e2e/connection-center.cjs`: 375/430/1280px).
-- Открытые вопросы: витрина `site/`, закрытая регистрация/инвайты, git-история, живая проверка Яндекса.
+- Открытые вопросы: закрытая регистрация/инвайты, git-история, живая проверка Яндекса.
 
 ## История состояния (2026-12-21)
 
@@ -401,9 +404,9 @@ pnpm -C frontend exec playwright install chromium
   включая администратора; пароль/секреты в репозитории и документации не хранить.
 - Регистрация в мультиюзере открыта; ссылку на инстанс не публиковать в открытом интернете.
   Возможное развитие — закрытая регистрация/инвайты (по решению пользователя).
-- Открытые вопросы (ждут решения пользователя): обновление витрины `site` (кнопка на Funnel и
-  список 4 сервисов); переписывание git-истории для удаления старых файлов апстрима до `396a0db`;
-  живая проверка Яндекса (`live_confidence.py`, `docs/providers/yandex-music.md`).
+- Открытые вопросы (ждут решения пользователя): переписывание git-истории для удаления старых
+  файлов апстрима до `396a0db`; живая проверка Яндекса (`live_confidence.py`,
+  `docs/providers/yandex-music.md`).
 
 ## Известные ловушки (проверено на багах)
 

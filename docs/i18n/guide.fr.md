@@ -117,8 +117,8 @@ Pour exiger un nom d’utilisateur et un mot de passe, ouvrez **Paramètres → 
 | | |
 | --- | --- |
 | [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | Hébergement géré avec disque persistant. Renseignez le nom d’utilisateur et le mot de passe du propriétaire dans l’assistant. Render facture le serveur et le stockage. |
-| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | Dans One-Click Apps → Template, collez le modèle, définissez les identifiants du propriétaire et activez HTTPS après le déploiement. |
-| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | Sur Docker Standalone, ajoutez une pile, téléversez le fichier et configurez les identifiants du propriétaire et l’adresse de l’hôte dans ses variables d’environnement. |
+| [CapRover](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/caprover.yml) | Dans One-Click Apps → Template, collez le modèle, définissez les identifiants du propriétaire et activez HTTPS après le déploiement. |
+| [Portainer](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/portainer.yml) | Sur Docker Standalone, ajoutez une pile, téléversez le fichier et configurez les identifiants du propriétaire et l’adresse de l’hôte dans ses variables d’environnement. |
 
 <a id="app-language"></a>
 

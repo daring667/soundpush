@@ -117,8 +117,8 @@ uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http:/
 | | |
 | --- | --- |
 | [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | 영구 디스크가 포함된 관리형 호스팅입니다. 설치 도구에서 소유자 이름과 비밀번호를 설정하세요. Render는 서버와 저장소 요금을 청구합니다. |
-| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | One-Click Apps → Template에 템플릿을 붙여넣고 소유자 자격 증명을 설정한 뒤 배포 후 HTTPS를 켜세요. |
-| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | Docker Standalone에서 스택을 추가하고 파일을 업로드한 뒤 환경 변수에 소유자 자격 증명과 호스트 주소를 설정하세요. |
+| [CapRover](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/caprover.yml) | One-Click Apps → Template에 템플릿을 붙여넣고 소유자 자격 증명을 설정한 뒤 배포 후 HTTPS를 켜세요. |
+| [Portainer](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/portainer.yml) | Docker Standalone에서 스택을 추가하고 파일을 업로드한 뒤 환경 변수에 소유자 자격 증명과 호스트 주소를 설정하세요. |
 
 <a id="app-language"></a>
 

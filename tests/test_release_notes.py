@@ -72,14 +72,14 @@ def test_release_requires_app_changes_across_the_push(repo):
     base = git(repo, "rev-parse", "HEAD")
     commit_files(
         repo, "chore: update maintenance files",
-        "site/src/index.html", "docs/releases.md", "README.md", ".github/workflows/ci.yml",
+        "site/index.html", "docs/releases.md", "README.md", ".github/workflows/ci.yml",
         "tests/test_release.py", "frontend/e2e/smoke.spec.ts",
     )
     assert not release_required(repo, base)
     maintenance = git(repo, "rev-parse", "HEAD")
     commit_files(repo, "fix: update the installer", "scripts/install.ps1")
     installer = git(repo, "rev-parse", "HEAD")
-    commit_files(repo, "docs: update the website", "site/src/styles.css")
+    commit_files(repo, "docs: update the website", "site/README.md")
     assert release_required(repo, maintenance)
     assert not release_required(repo, installer)
     commit_files(repo, "fix: update the frontend", "frontend/src/App.tsx")
@@ -90,7 +90,7 @@ def test_release_base_keeps_changes_from_a_canceled_run(repo):
     git(repo, "tag", "v0.1.0")
     commit_files(repo, "fix: update the installer", "scripts/install.ps1")
     canceled = git(repo, "rev-parse", "HEAD")
-    commit_files(repo, "docs: update the website", "site/src/styles.css")
+    commit_files(repo, "docs: update the website", "site/README.md")
     assert not release_required(repo, canceled)
     # Same lookup as the CI release job's base.
     base = git(repo, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", "HEAD^")

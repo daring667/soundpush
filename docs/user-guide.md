@@ -117,8 +117,8 @@ To require a username and password for this instance, open **Settings → Genera
 | | |
 | --- | --- |
 | [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | Managed hosting with a persistent disk. Set an owner username and password in the installer. Render charges for compute and storage. |
-| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | In One-Click Apps → Template, paste the template, set the owner credentials, and enable HTTPS after deploying. |
-| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | On Docker Standalone, add a stack, upload the file, and set the owner credentials and host address in its environment. |
+| [CapRover](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/caprover.yml) | In One-Click Apps → Template, paste the template, set the owner credentials, and enable HTTPS after deploying. |
+| [Portainer](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/portainer.yml) | On Docker Standalone, add a stack, upload the file, and set the owner credentials and host address in its environment. |
 
 <a id="app-language"></a>
 

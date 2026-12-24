@@ -117,8 +117,8 @@ uv run uvicorn soundpush.web:app --host 0.0.0.0 --port 8080   # then open http:/
 | | |
 | --- | --- |
 | [Render](https://render.com/deploy?repo=https://github.com/daring667/soundpush) | 提供持久磁盘的托管服务。在安装程序中设置所有者用户名和密码。Render 对计算和存储收费。 |
-| [CapRover](https://daring667.github.io/soundpush/deploy/caprover.yml) | 在 One-Click Apps → Template 中粘贴模板，设置所有者凭据，并在部署后启用 HTTPS。 |
-| [Portainer](https://daring667.github.io/soundpush/deploy/portainer.yml) | 在 Docker Standalone 中添加堆栈，上传文件，并在环境变量中设置所有者凭据和主机地址。 |
+| [CapRover](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/caprover.yml) | 在 One-Click Apps → Template 中粘贴模板，设置所有者凭据，并在部署后启用 HTTPS。 |
+| [Portainer](https://raw.githubusercontent.com/daring667/soundpush/main/deploy/portainer.yml) | 在 Docker Standalone 中添加堆栈，上传文件，并在环境变量中设置所有者凭据和主机地址。 |
 
 <a id="app-language"></a>
 
