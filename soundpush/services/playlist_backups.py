@@ -17,6 +17,7 @@ import re
 import tempfile
 import threading
 import time
+import traceback
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
@@ -463,11 +464,15 @@ class PlaylistBackupStore:
 class PlaylistBackupService:
     """Own scheduled timers and serialize backup reads with engine work."""
 
-    def __init__(self, settings, sync_service, bus, store=None, profiles=None):
+    def __init__(self, settings, sync_service, bus, store=None, profiles=None, *,
+                 observability=None, user_id=None, user_login=None):
         self._settings = settings
         self._sync = sync_service
         self._bus = bus
         self._profiles = profiles
+        self._observability = observability
+        self._user_id = user_id
+        self._user_login = user_login
         self.store = store or PlaylistBackupStore(settings.data_dir, profiles=profiles)
         self._stopping = False
         self._schedulers = {}
@@ -599,6 +604,39 @@ class PlaylistBackupService:
         await self._runs[account_id]
         return True
 
+    def _record_failure(self, account_id, exc, failure, cause, progress):
+        observability = self._observability
+        if observability is None:
+            return
+        try:
+            provider = None
+            try:
+                provider = self._provider(account_id)
+            except Exception:
+                provider = None
+            observability.record(
+                level="error",
+                error_type=type(exc).__name__,
+                error_code="backup_failed",
+                message=failure.get("error") or type(exc).__name__,
+                detail=cause or traceback.format_exc(),
+                provider=provider,
+                profile_id=account_id,
+                user_id=self._user_id,
+                user_login=self._user_login,
+                route="playlist_backup",
+                method="RUN",
+                status_code=500,
+                metadata={
+                    "account_id": account_id,
+                    "phase": (progress or {}).get("phase"),
+                    "error": failure.get("error"),
+                    "cause": cause,
+                },
+            )
+        except Exception:
+            pass
+
     async def _execute(self, account_id):
         job = self.store.get(account_id)
         if job is None:
@@ -653,6 +691,7 @@ class PlaylistBackupService:
             if cause:
                 failure["detail"] = cause
             self.store.record_failure(account_id, failure)
+            self._record_failure(account_id, exc, failure, cause, progress)
             self._emit(
                 "warn",
                 f"{label}: playlist backup failed: {failure['error']}"

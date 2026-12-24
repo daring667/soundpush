@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import re
 import secrets
 import socket
 from urllib.parse import urlsplit
@@ -19,6 +20,7 @@ MAX_REQUEST_BYTES = 10 * 1024 * 1024 + 64 * 1024
 _PRIVATE_NAMESPACES = {"api", "events", "oauth", "docs", "redoc", "openapi.json"}
 _CREDENTIAL_PATHS = {"/api/auth/login", "/api/auth/setup", "/api/auth/register"}
 _DOC_UI_PATHS = {"/docs", "/redoc", "/docs/oauth2-redirect"}
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{8,64}$")
 
 RESPONSE_HEADERS = {
     b"x-content-type-options": b"nosniff",
@@ -90,7 +92,15 @@ class RequestSecurity:
         auth_request = path.startswith("/api/auth/")
         docs_ui = path.rstrip("/") in _DOC_UI_PATHS
         original_send = send
-        request_id = secrets.token_hex(12)
+        incoming_id = next(
+            (
+                value.decode("latin-1").strip()
+                for key, value in scope.get("headers", [])
+                if key.lower() == b"x-request-id"
+            ),
+            "",
+        )
+        request_id = incoming_id if _REQUEST_ID_RE.fullmatch(incoming_id) else secrets.token_hex(12)
         scope.setdefault("state", {})["request_id"] = request_id
 
         async def secure_send(message):

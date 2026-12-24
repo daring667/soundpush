@@ -897,6 +897,7 @@ export interface ImportJob {
   started_at?: string
   finished_at?: string
   error?: string
+  error_id?: string | null
   total_tracks: number
   matched_tracks: number
   unmatched_tracks: number
@@ -1062,4 +1063,86 @@ export interface AdminUserDetailResponse {
     created_at: string
   }>
   library: LibraryPage
+}
+
+// ---------------------------------------------------------------------------
+// Admin error journal (/api/admin/errors*)
+// ---------------------------------------------------------------------------
+
+export interface AdminErrorEvent {
+  id: number
+  ts: number
+  timestamp: string
+  level: string
+  error_code: string | null
+  error_id: string
+  fingerprint: string
+  user_id: string | null
+  user_login: string | null
+  profile_id: string | null
+  provider: string | null
+  route: string | null
+  method: string | null
+  status_code: number | null
+  message: string | null
+  acknowledged_at: number | null
+  acknowledged: boolean
+  alerted_at: number | null
+  detail?: string | null
+  metadata?: Record<string, unknown>
+}
+
+export interface AdminErrorGroup {
+  fingerprint: string
+  count: number
+  unacknowledged: number
+  acknowledged: boolean
+  first_seen: number
+  last_seen: number
+  latest_timestamp: string
+  level: string
+  error_code: string | null
+  provider: string | null
+  route: string | null
+  message: string | null
+  error_id: string
+}
+
+export interface AdminErrorCounts {
+  by_level: Record<string, number>
+  by_provider: Record<string, number>
+  by_error_code: Record<string, number>
+}
+
+export interface AdminErrorListResponse {
+  items: AdminErrorEvent[]
+  total: number
+  page: number
+  limit: number
+  pages: number
+  groups: AdminErrorGroup[]
+  counts: AdminErrorCounts
+  unacknowledged: number
+}
+
+export interface AdminErrorTopFingerprint {
+  fingerprint: string
+  count: number
+  last_seen: number
+  error_code: string | null
+  provider: string | null
+  message: string | null
+  error_id: string
+}
+
+export interface AdminErrorSummary {
+  hours: number
+  since: string
+  total: number
+  unacknowledged: number
+  by_level: Record<string, number>
+  by_provider: Record<string, number>
+  by_error_code: Record<string, number>
+  top_fingerprints: AdminErrorTopFingerprint[]
+  last_event_at: number | null
 }

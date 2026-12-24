@@ -3,6 +3,9 @@ import { t } from '@/i18n'
 // production (FastAPI serves the built SPA); proxied through Vite in dev
 // (see vite.config.ts). No client-side base URL needed either way.
 import type {
+  AdminErrorEvent,
+  AdminErrorListResponse,
+  AdminErrorSummary,
   AdminUserDetailResponse,
   AdminUserSummary,
   AdminUsersResponse,
@@ -215,6 +218,43 @@ export const api = {
     }),
   adminDeleteUser: (userId: string) =>
     request<OkResponse>(`/api/admin/users/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
+
+  // Admin error journal
+  adminErrorSummary: (hours = 24) =>
+    request<AdminErrorSummary>(`/api/admin/errors/summary?hours=${encodeURIComponent(String(hours))}`),
+  adminListErrors: (params: {
+    level?: string
+    error_code?: string
+    user_id?: string
+    provider?: string
+    q?: string
+    from?: string
+    to?: string
+    page?: number
+    limit?: number
+    fingerprint?: string
+    acknowledged?: boolean
+    route?: string
+    error_id?: string
+    profile_id?: string
+  } = {}) => {
+    const query = new URLSearchParams()
+    Object.entries(params).forEach(([key, value]) => {
+      if (value === undefined || value === null || value === '') return
+      query.set(key, String(value))
+    })
+    const suffix = query.toString()
+    return request<AdminErrorListResponse>(`/api/admin/errors${suffix ? `?${suffix}` : ''}`)
+  },
+  adminGetError: (identifier: number | string) =>
+    request<AdminErrorEvent>(`/api/admin/errors/${encodeURIComponent(String(identifier))}`),
+  adminAcknowledgeError: (identifier: number | string) =>
+    request<AdminErrorEvent>(
+      `/api/admin/errors/${encodeURIComponent(String(identifier))}/acknowledge`,
+      { method: 'POST' },
+    ),
+  adminAcknowledgeFingerprints: (fingerprints: string[]) =>
+    request<{ updated: number }>('/api/admin/errors/acknowledge', json({ fingerprints })),
 
   // Accounts
   getAccounts: () => request<Account[]>('/api/accounts'),

@@ -67,6 +67,7 @@ class ImportJob(BaseModel):
     started_at: Optional[datetime] = None
     finished_at: Optional[datetime] = None
     error: Optional[str] = None
+    error_id: Optional[str] = None
     options_json: str = "{}"
     # Computed counts
     total_tracks: int = 0

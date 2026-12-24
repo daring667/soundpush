@@ -7,12 +7,13 @@
 
 Продуктовый контекст и стоп-правила — в `../SOUNDPUSH_BUILD_PROMPT.md` и `../docs/PLAN_REVIEW.md`,
 план интеграции Яндекса — `../docs/PLAN_SOUNDPUSH_YANDEX.md`. Архитектуру Celery/SSE/PostgreSQL
-из этих документов не тащить: фактическая архитектура ниже и в `docs/DECISIONS.md` (ADR-001, ADR-002).
+из этих документов не тащить: фактическая архитектура ниже и в `docs/DECISIONS.md` (ADR-001…ADR-005).
 
 ## Карта репозитория
 
 ```text
 soundpush/                        Python-пакет (корень репозитория — тоже soundpush/)
+  diagnostics.py                  redact_text/redact_data: секреты, Bearer, Cookie, code=, query URL
   engine/                         Ядро синхронизации/переносов
     targets/                      MirrorTarget-адаптеры (spotify_target.py, yandex.py, ytmusic.py, soundcloud.py и legacy)
     matching.py                   Нормализация и скоринг треков (романизация anyascii)
@@ -26,6 +27,7 @@ soundpush/                        Python-пакет (корень репозит
     settings.py                   SettingsStore: settings.json/app.env, DEFAULT_SETTINGS, _ENV_LOCK
     private_files.py              owner_only() — приватные файлы/каталоги 0600/0700
     playlists.py, transfers.py, syncs.py, sync_service.py, resolve_cache.py, imports.py, activity_history.py, ...
+    observability.py              ObservabilityService (error_events в observability.db), JSON-логи, fingerprint, retention
   web/
     __init__.py                   create_app(): multiuser-ветка и legacy single-owner ветка
     workspaces.py                 UserWorkspace, WorkspaceManager, WorkspaceProxy, ContextVar текущего workspace
@@ -34,6 +36,7 @@ soundpush/                        Python-пакет (корень репозит
     user_auth.py                  /api/auth/*: register/login/logout/session, cookie soundpush_session, rate-limit
     profile_auth.py               Legacy single-owner auth (не multiuser) и общие константы COOKIE/лимитов
     security.py                   RequestSecurity: Host/Origin/CSP/CSRF-заголовок/размер тела/привязка workspace
+    request_context.py             RequestContext: request_id/error_id, длительность, 5xx в error_events, record_failure
     routers/
       admin.py                    /api/admin/*: пользователи, статистика, детали, библиотека, PATCH/DELETE
       library.py                  /api/library*: личная библиотека, импорт/экспорт
@@ -41,7 +44,7 @@ soundpush/                        Python-пакет (корень репозит
       settings.py, sync.py, syncs.py, events.py, playlists.py, imports.py, transfers.py, ...
 frontend/                         React 19 + Vite 8 + TypeScript 6 + Tailwind 4 + i18next + SWR
   src/pages/                      Dashboard, Accounts, Library, Sync, Playlists, Transfers, Settings, Admin, ...
-  src/components/                 UI-компоненты, dashboard/*, layout/ProfileShell.tsx, layout/Sidebar.tsx
+  src/components/                 UI-компоненты, dashboard/*, layout/ProfileShell.tsx, layout/Sidebar.tsx, admin/AdminErrorsPanel.tsx
   src/lib/constants.ts            SERVICE_STYLES, serviceLogoId; только 4 сервиса в UI
   src/i18n/locales/*.json         16 локалей: en + ar tr es zh fr pt de ja hi bn id ko it vi ru
   scripts/                        extract-i18n.mjs, check-i18n.mjs, check-readmes.mjs
@@ -49,8 +52,9 @@ frontend/                         React 19 + Vite 8 + TypeScript 6 + Tailwind 4 
 tests/                            pytest-сьют (fakes/fixtures, без живых аккаунтов)
   test_multiuser.py               auth, изоляция workspace, библиотека, админка, 4 сервиса
   test_release_notes.py           интеграционные тесты генератора релизных заметок на временных git-репо
+  test_observability.py           JSON-логи/редакция, error_events, RequestContext, /api/admin/errors*
 docs/
-  DECISIONS.md                    ADR-001 (мультиюзер), ADR-002 (четыре сервиса), ADR-003 (ops), ADR-004 (Connection Center)
+  DECISIONS.md                    ADR-001 (мультиюзер), ADR-002 (четыре сервиса), ADR-003 (ops), ADR-004 (Connection Center), ADR-005 (observability B1)
   providers/yandex-music.md       Проверенные факты об API Яндекса
   adding-a-provider.md, i18n/, plans/, design/, releases.md, ...
 .github/
@@ -199,6 +203,41 @@ pnpm -C frontend exec playwright install chromium
     `configured: false` («Empty»), несохранённые default-профили — скрыты.
   - На мультиюзер-API действуют `RequestSecurity`: без сессии 401, без заголовка
     `X-SoundPush-Request: 1` для мутаций 403, неверный Origin — 403.
+  - **Наблюдаемость** (`services/observability.py`, `web/request_context.py`,
+    `diagnostics.py`, `frontend/src/components/admin/AdminErrorsPanel.tsx`):
+    - `ObservabilityService` ведёт `data/observability.db` (SQLite WAL вне транзакции, `RLock`,
+      `BEGIN IMMEDIATE`, `0600`): таблица `error_events` (`id, ts, level, error_code, error_id,
+      fingerprint, user_id, user_login, profile_id, provider, route, method, status_code, message,
+      detail, metadata_json, acknowledged_at, alerted_at`). `fingerprint` = sha256[:32] от
+      `error_type|route|error_code|provider`; ретеншн `SOUNDPUSH_ERROR_RETENTION_DAYS` (дефолт 30
+      дней), очистка при старте и раз в час. `error_id` — 12 hex-символов.
+    - `RequestSecurity` принимает валидный `X-Request-ID` (`^[A-Za-z0-9._:-]{8,64}$`), иначе
+      генерирует 24 hex, и возвращает его в ответе. `RequestContext` (внутри `RequestSecurity`,
+      снаружи роутеров) пишет JSON-лог `http_request` с шаблоном маршрута, методом, статусом и
+      `duration_ms`, не логируя тела/query/заголовки. Для 5xx без `X-Error-Id` добавляет
+      `X-Error-Id` и `error_id` в JSON-ответ и сохраняет запись в `error_events`; необработанные
+      исключения → 500 `{"detail":"Internal server error","error_id":...}` и запись
+      `unhandled_exception`. `record_failure` классифицирует ошибки в роутерах/сервисах.
+    - Ожидаемые 4xx подключения (`attempt_expired`, `rate_limited`, `config_invalid`) логируются,
+      но не сохраняются в `error_events`; реальные ошибки подключений (`access_denied`,
+      `config_missing`, `needs_reauth` и т. п.) сохраняются. Фоновые сервисы (`ImportService`,
+      `SyncService`, `TransferService`, `PlaylistBackupService`) записывают `import_interrupted`,
+      `sync_failed`, `transfer_failed`, `backup_failed` с `job_id`/`import_id`/`sync_run_id`.
+      `ImportJob`/`playlist_import` хранит `error_id`, UI показывает его пользователю.
+    - JSON-логи: `log_structured`/`JsonLogFormatter`/`configure_json_logging` (вызывается в
+      `create_app`, обработчики uvicorn при наличии тоже переводятся на JSON). Все сообщения
+      проходят `redact_text`/`redact_data` из `diagnostics.py` (URL query, `Bearer`, `Cookie`,
+      `code=`, секретные ключи metadata; `error_code=`/`status_code=` не трогаются).
+    - Admin API (только admin): `GET /api/admin/errors` (фильтры `level`, `error_code`, `user_id`,
+      `provider`, `q`, `from`, `to`, `route`, `error_id`, `profile_id`, `fingerprint`,
+      `acknowledged`; `page`/`limit`; `groups`/`counts`), `GET /api/admin/errors/{id|error_id}`,
+      `POST /api/admin/errors/{id|error_id}/acknowledge`,
+      `POST /api/admin/errors/acknowledge` (`{"fingerprint": ...}` или `{"fingerprints": [...]}`),
+      `GET /api/admin/errors/summary?hours=24`.
+    - UI админки: вкладка «Ошибки» (`AdminErrorsPanel`): сводка, фильтры пользователь/сервис/
+      уровень/период, поиск, группы по fingerprint, раскрытие деталей/metadata, копирование
+      `error_id`, подтверждение одиночное/группой, переход к карточке пользователя. Telegram-
+      алертер (Этап 3) отложен; внешние Loki/Grafana/OpenObserve (Этап 4) не входят.
 - **Безопасность** (`web/security.py`):
   - Проверка единственного `Host` по allow-list (`localhost`, hostname, `SOUNDPUSH_ALLOWED_HOSTS`,
     host из `SOUNDPUSH_PUBLIC_URL`, приватные/loopback IP); ошибка 400 с подсказкой.

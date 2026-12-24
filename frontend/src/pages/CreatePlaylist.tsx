@@ -1514,6 +1514,11 @@ export default function CreatePlaylist() {
             <>
               <h2 className="font-semibold text-danger">{t('Import Failed')}</h2>
               <p className="text-sm text-text-3">{job.error || t('An error occurred')}</p>
+              {job.error_id && (
+                <p className="font-mono text-xs text-text-3">
+                  {t('Error ID: {{id}}', { id: job.error_id })}
+                </p>
+              )}
             </>
           )}
 

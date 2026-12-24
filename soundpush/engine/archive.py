@@ -229,6 +229,7 @@ CREATE TABLE IF NOT EXISTS playlist_import (
     started_at               TEXT,
     finished_at              TEXT,
     error                    TEXT,
+    error_id                 TEXT,
     options_json             TEXT NOT NULL DEFAULT '{}'
 )
 """,
@@ -334,6 +335,13 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _ensure_import_error_id(conn):
+    cols = [row[1] for row in conn.execute("PRAGMA table_info(playlist_import)").fetchall()]
+    if cols and "error_id" not in cols:
+        conn.execute("ALTER TABLE playlist_import ADD COLUMN error_id TEXT")
+        conn.commit()
+
+
 def connect_imports(path):
     """Open import storage without migrating unrelated engine state.
 
@@ -345,6 +353,7 @@ def connect_imports(path):
     try:
         for schema in IMPORT_SCHEMAS:
             conn.execute(schema)
+        _ensure_import_error_id(conn)
         return conn
     except Exception:
         conn.close()
@@ -363,6 +372,7 @@ def connect(path, source_aliases=None):
         conn.execute("DROP TABLE playlist_state")
     for schema in SCHEMAS:
         conn.execute(schema)
+    _ensure_import_error_id(conn)
     cache_cols = [
         row[1]
         for row in conn.execute(
@@ -1292,6 +1302,7 @@ _IMPORT_JOB_COLUMNS = (
     "started_at",
     "finished_at",
     "error",
+    "error_id",
     "options_json",
 )
 
@@ -1346,6 +1357,7 @@ _IMPORT_JOB_UPDATABLE = {
     "started_at",
     "finished_at",
     "error",
+    "error_id",
     "options_json",
 }
 

@@ -29,6 +29,7 @@ from ...soundcloud_web import BROWSER_VERIFICATION_MESSAGE
 from ..connection_attempts import COOKIE, TTL, PollTooSoon, with_query
 from ..profile_auth import COOKIE as OWNER_COOKIE
 from ..qr import qr_svg
+from ..request_context import record_failure
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -153,29 +154,53 @@ def _status_values(provider, status):
     return values
 
 
-def _status_with_error_id(provider, status):
+_EXPECTED_CONNECTION_CODES = {"attempt_expired", "rate_limited", "config_invalid"}
+
+
+def _status_with_error_id(provider, status, *, profile_id=None):
     """Attach a searchable error id to a failed connector status."""
     if status.state not in {"error", "expired"}:
         return status
     code = status.error_code or ("expired_token" if status.state == "expired" else "internal")
-    if status.error_id:
-        return replace(status, error_code=code)
-    error_id = secrets.token_hex(6)
     detail = redact_text(status.detail)
-    logger.warning(
-        "connection error error_id=%s provider=%s code=%s detail=%s",
-        error_id, provider, code, detail,
+    error_id = status.error_id
+    recorded = record_failure(
+        error_code=code,
+        message=detail,
+        detail=detail,
+        error_type="connector_status",
+        level="warning" if code in {"access_denied", "provider_verification_required"} else "error",
+        provider=provider,
+        profile_id=profile_id,
+        status_code=_ERROR_STATUS.get(code, 500),
+        error_id=error_id,
+        metadata={"state": status.state},
+        dedupe_seconds=0 if error_id else 300,
+        store=error_id is not None or code not in _EXPECTED_CONNECTION_CODES,
     )
+    error_id = (recorded or {}).get("error_id") or error_id or secrets.token_hex(6)
     return replace(status, error_code=code, error_id=error_id, detail=detail)
 
 
-def _error_response(code, message, *, status_code=None, retry_after=None, error_id=None, extra=None):
+def _error_response(code, message, *, status_code=None, retry_after=None, error_id=None, extra=None,
+                    provider=None, profile_id=None):
     error_id = error_id or secrets.token_hex(6)
     clean = redact_text(str(message or ""))
-    logger.warning(
-        "connection error error_id=%s code=%s detail=%s", error_id, code, clean,
+    resolved_status = status_code if status_code is not None else _ERROR_STATUS.get(code, 400)
+    record_failure(
+        error_code=code,
+        message=clean,
+        detail=clean,
+        error_type="connection_error",
+        level="warning" if resolved_status < 500 else "error",
+        provider=provider,
+        profile_id=profile_id,
+        status_code=resolved_status,
+        error_id=error_id,
+        store=code not in _EXPECTED_CONNECTION_CODES,
     )
     headers = dict(_NO_STORE)
+    headers["X-Error-Id"] = error_id
     if retry_after is not None:
         headers["Retry-After"] = str(max(1, int(retry_after)))
     payload = {
@@ -186,14 +211,10 @@ def _error_response(code, message, *, status_code=None, retry_after=None, error_
     }
     if extra:
         payload.update(extra)
-    return JSONResponse(
-        payload,
-        status_code=status_code if status_code is not None else _ERROR_STATUS.get(code, 400),
-        headers=headers,
-    )
+    return JSONResponse(payload, status_code=resolved_status, headers=headers)
 
 
-def _failure_from_exception(exc, *, default_code="internal"):
+def _failure_from_exception(exc, *, default_code="internal", provider=None, profile_id=None):
     code = getattr(exc, "error_code", None)
     if not code:
         import requests
@@ -207,7 +228,7 @@ def _failure_from_exception(exc, *, default_code="internal"):
     detail = str(exc)
     if code == "internal" and not detail:
         detail = f"Unexpected connection error ({type(exc).__name__})"
-    return _error_response(code, detail)
+    return _error_response(code, detail, provider=provider, profile_id=profile_id)
 
 
 def _publish_connection(request, profile, view, event):
@@ -286,7 +307,7 @@ def _attempt_to_conn_status(profile, view):
         )
     else:
         status = ConnStatus("unconfigured", "waiting for authorization")
-    return _status_with_error_id(profile.provider, status)
+    return _status_with_error_id(profile.provider, status, profile_id=profile.id)
 
 
 def _attempt_status_values(profile, view):
@@ -345,7 +366,7 @@ def _status_payload(request, profile, connection=_UNSET):
     connector = _conn(request, profile.id)
     store = profiles.settings_for(profile.id)
     with profiles.activate(profile.id):
-        status = _status_with_error_id(profile.provider, connector.status())
+        status = _status_with_error_id(profile.provider, connector.status(), profile_id=profile.id)
         status_values = _status_values(profile.provider, status)
         supports_playlists = _supports_playlists(profile.provider)
         source_capable = _source_capable(profile.provider)
@@ -520,7 +541,7 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
     with profiles.activate(profile.id):
         # These wizards can submit a direct connection over an older OAuth setup.
         if profile.provider in {"lastfm", "anghami"} and body is not None:
-            status = _status_with_error_id(profile.provider, connector.submit(body))
+            status = _status_with_error_id(profile.provider, connector.submit(body), profile_id=profile.id)
             return {"kind": "token_paste", **_status_values(profile.provider, status)}
         if connector.auth_kind == "oauth_redirect":
             # Deterministic defaults keep the provider callback registered by
@@ -563,10 +584,6 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
                             else "internal")
                 error_id = secrets.token_hex(6)
                 clean = redact_text(str(exc))
-                logger.warning(
-                    "connection error error_id=%s provider=%s code=%s detail=%s",
-                    error_id, profile.provider, code, clean,
-                )
                 try:
                     attempts.finish(
                         nonce, "failed", error_code=code, error_detail=clean, error_id=error_id
@@ -574,7 +591,10 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
                 except Exception:
                     pass
                 _publish_attempt(request, profile, nonce, "failed")
-                return _error_response(code, str(exc), error_id=error_id)
+                return _error_response(
+                    code, str(exc), error_id=error_id,
+                    provider=profile.provider, profile_id=profile.id,
+                )
             view = _attempt_view(request, profile, nonce, owner_session=owner_session)
             _publish_connection(request, profile, view, "awaiting_user")
             # The start bridge sets the browser cookie on the callback origin,
@@ -593,7 +613,9 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
             try:
                 code = connector.begin_device()
             except Exception as exc:
-                return _failure_from_exception(exc)
+                return _failure_from_exception(
+                    exc, provider=profile.provider, profile_id=profile.id
+                )
             browser = request.cookies.get(COOKIE) or secrets.token_urlsafe(32)
             nonce = attempts.begin(
                 profile.id, "device", provider=profile.provider, state="awaiting_user",
@@ -613,7 +635,7 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
             _browser_cookie(response, browser, request.url.scheme == "https")
             return response
         status = connector.submit(body or {})
-    status = _status_with_error_id(profile.provider, status)
+    status = _status_with_error_id(profile.provider, status, profile_id=profile.id)
     return {"kind": connector.auth_kind, **_status_values(profile.provider, status)}
 
 
@@ -669,7 +691,10 @@ def oauth_start(account_id: str, request: Request, attempt: str):
         if pending["kind"] != "redirect":
             raise ValueError("Not a redirect authorization.")
     except ValueError as exc:
-        return _error_response("attempt_expired", str(exc), status_code=400)
+        return _error_response(
+            "attempt_expired", str(exc), status_code=400,
+            provider=profile.provider, profile_id=profile.id,
+        )
     response = RedirectResponse(pending["url"], status_code=303)
     _browser_cookie(response, browser, urlsplit(pending["redirect_uri"]).scheme == "https")
     return response
@@ -717,7 +742,7 @@ def oauth_callback(account_id: str, request: Request):
             status = ConnStatus(
                 "error", f"could not finish authorization ({redact_text(exc)})", error_code=code
             )
-    status = _status_with_error_id(profile.provider, status)
+    status = _status_with_error_id(profile.provider, status, profile_id=profile.id)
     if status.state == "connected":
         attempts.finish(
             pending["nonce"], "connected", detail=status.detail,
@@ -769,7 +794,8 @@ async def poll(account_id: str, request: Request, body: dict = Body(...)):
             raise ValueError("Device authorization is missing or belongs to another browser. Connect again.")
     except ValueError as exc:
         return _error_response(
-            _attempt_error_code(str(exc)), str(exc), status_code=400
+            _attempt_error_code(str(exc)), str(exc), status_code=400,
+            provider=profile.provider, profile_id=profile.id,
         )
     nonce = view["attempt_id"]
     if view["state"] not in {"pending", "awaiting_user", "exchanging"}:
@@ -788,6 +814,7 @@ async def poll(account_id: str, request: Request, body: dict = Body(...)):
         return _error_response(
             "rate_limited", str(exc), status_code=429,
             retry_after=exc.retry_after, extra={"retry_after": exc.retry_after},
+            provider=profile.provider, profile_id=profile.id,
         )
     if polled["state"] not in {"pending", "awaiting_user", "exchanging"}:
         return JSONResponse(_attempt_status_values(profile, polled), headers=_NO_STORE)
@@ -815,7 +842,7 @@ async def poll(account_id: str, request: Request, body: dict = Body(...)):
         status = ConnStatus(
             "error", f"could not poll authorization ({type(exc).__name__})", error_code=code_err
         )
-    status = _status_with_error_id(profile.provider, status)
+    status = _status_with_error_id(profile.provider, status, profile_id=profile.id)
     if status.state == "connected":
         attempts.finish(
             nonce, "connected", detail=status.detail, capabilities=status.capabilities
@@ -857,7 +884,8 @@ def connection_status(account_id: str, request: Request, attempt_id: str):
         )
     except ValueError as exc:
         return _error_response(
-            _attempt_error_code(str(exc)), str(exc), status_code=400
+            _attempt_error_code(str(exc)), str(exc), status_code=400,
+            provider=profile.provider, profile_id=profile.id,
         )
     return JSONResponse(view, headers=_NO_STORE)
 
@@ -872,7 +900,8 @@ def cancel_connection(account_id: str, request: Request, attempt_id: str):
         )
     except ValueError as exc:
         return _error_response(
-            _attempt_error_code(str(exc)), str(exc), status_code=400
+            _attempt_error_code(str(exc)), str(exc), status_code=400,
+            provider=profile.provider, profile_id=profile.id,
         )
     if isinstance(view.get("capabilities"), list):
         view["capabilities"] = _capabilities(
@@ -892,7 +921,8 @@ def connection_qr(account_id: str, request: Request, attempt_id: str):
         )
     except ValueError as exc:
         return _error_response(
-            _attempt_error_code(str(exc)), str(exc), status_code=400
+            _attempt_error_code(str(exc)), str(exc), status_code=400,
+            provider=profile.provider, profile_id=profile.id,
         )
     verification_url = view.get("verification_url")
     if view.get("kind") != "device" or not verification_url:

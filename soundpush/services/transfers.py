@@ -9,6 +9,7 @@ is a follow-up.
 import asyncio
 import threading
 import time
+import traceback
 import uuid
 from types import SimpleNamespace
 from ..diagnostics import redact_text
@@ -380,11 +381,15 @@ class TransferService:
     """One-off cross-service copies, serialized with syncs via SyncService. Jobs
     retain durable audit snapshots alongside their live worker state."""
 
-    def __init__(self, settings, bus, sync, profiles=None):
+    def __init__(self, settings, bus, sync, profiles=None, *, observability=None,
+                 user_id=None, user_login=None):
         self._settings = settings
         self._bus = bus
         self._sync = sync
         self._profiles = profiles
+        self._observability = observability
+        self._user_id = user_id
+        self._user_login = user_login
         self._jobs = {}
         self._jobs_lock = threading.RLock()
         self.history = TransferHistory(settings.data_dir)
@@ -758,6 +763,39 @@ class TransferService:
         self._record(job, kind="match_saved")
         return True
 
+    def _record_failure(self, job, exc, *, stage):
+        observability = self._observability
+        if observability is None:
+            return
+        try:
+            dest = job.get("dest") or {}
+            source = job.get("source") or {}
+            provider = dest.get("provider") or source.get("provider")
+            observability.record(
+                level="error",
+                error_type=type(exc).__name__,
+                error_code="transfer_failed",
+                message=_friendly_error(exc),
+                detail=traceback.format_exc(),
+                provider=provider,
+                user_id=self._user_id,
+                user_login=self._user_login,
+                route="transfer",
+                method="RUN",
+                status_code=500,
+                metadata={
+                    "job_id": job.get("id"),
+                    "stage": stage,
+                    "source_account": source.get("account"),
+                    "dest_account": dest.get("account"),
+                    "source_provider": source.get("provider"),
+                    "dest_provider": dest.get("provider"),
+                },
+                job_id=job.get("id"),
+            )
+        except Exception:
+            pass
+
     async def _run_resolved(self, job, spec):
         await self._execute(job, spec, self._run_resolved_impl)
 
@@ -787,6 +825,7 @@ class TransferService:
             # Setup failures (building a client or reading settings) also belong
             # in the audit trail, even before the engine worker is acquired.
             job.update(status="error", error=_friendly_error(exc))
+            self._record_failure(job, exc, stage="setup")
             self._emit("warn", f"transfer failed: {job['error']}", "transfer")
         finally:
             self._record(job)
@@ -844,6 +883,7 @@ class TransferService:
             self._emit("summary", f"applied resolved tracks: +{result['added']}", "transfer", {"job_id": job["id"]})
         except Exception as exc:
             job["status"], job["error"] = "error", _friendly_error(exc)
+            self._record_failure(job, exc, stage="apply_resolved")
             self._emit("warn", f"could not apply resolved tracks: {job['error']}", "transfer")
 
     async def _run_impl(self, job, spec):
@@ -931,6 +971,7 @@ class TransferService:
                 self._emit("note", f"transfer {job['status']}: +{job['added']} so far", "transfer")
         except Exception as e:
             job["status"], job["error"] = "error", _friendly_error(e)
+            self._record_failure(job, e, stage="copy")
             self._emit("warn", f"transfer failed: {job['error']}", "transfer")
 
     def _build(self, provider_id, opts):

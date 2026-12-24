@@ -24,6 +24,7 @@ from ..services.playlists import LinkStore
 from ..services.resolve_cache import ResolveCacheStore
 from ..services.settings import SettingsStore
 from ..services.activity_history import RETENTION_KEY, ActivityHistory
+from ..services.observability import ObservabilityService, configure_json_logging
 from ..services.sync_service import SyncService
 from ..services.syncs import SyncStore
 from ..services.transfers import TransferService
@@ -31,6 +32,7 @@ from .access_log import install_oauth_access_log_filter
 from .audit import AuditMutations
 from .connection_attempts import ConnectionAttempts
 from .profile_auth import ProfileAuth, router as profile_auth_router
+from .request_context import RequestContext
 from .security import RequestSecurity
 from .user_auth import UserAuth, router as user_auth_router
 from .workspaces import WorkspaceManager, WorkspaceProxy
@@ -53,6 +55,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
                syncs=None, resolve_cache=None, account_profiles=None,
                playlist_backups=None, imports=None, multiuser: bool | None = None) -> FastAPI:
     install_oauth_access_log_filter()
+    configure_json_logging()
     # Read trusted host configuration before freezing filesystem policy.
     load_dotenv()
     if multiuser is None:
@@ -61,20 +64,31 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
     settings.restrict_to(settings_router.MANAGED_KEYS)
 
     if multiuser:
+        observability = ObservabilityService(settings.data_dir)
         user_store = UserStore(settings.data_dir)
         user_auth = UserAuth(user_store)
-        workspaces = WorkspaceManager(settings.data_dir, user_store)
+        workspaces = WorkspaceManager(settings.data_dir, user_store, observability=observability)
+
+        async def prune_observability():
+            while True:
+                await asyncio.to_thread(observability.prune)
+                await asyncio.sleep(3600)
 
         @asynccontextmanager
         async def multiuser_lifespan(app: FastAPI):
             await workspaces.start_all()
+            observability_cleanup = asyncio.create_task(prune_observability())
             try:
                 yield
             finally:
+                observability_cleanup.cancel()
+                with suppress(asyncio.CancelledError):
+                    await observability_cleanup
                 await workspaces.shutdown_all()
 
         app = FastAPI(title="SoundPush", lifespan=multiuser_lifespan)
         app.add_middleware(AuditMutations, history=WorkspaceProxy("activity_history"))
+        app.add_middleware(RequestContext, observability=observability)
         app.add_middleware(
             RequestSecurity,
             settings=settings,
@@ -82,6 +96,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
             workspace_manager=workspaces,
         )
         app.state.multiuser = True
+        app.state.observability = observability
         app.state.root_settings = settings
         app.state.user_store = user_store
         app.state.user_auth = user_auth
@@ -146,6 +161,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
         return app
 
     configured_owner = ProfileAuth.owner_from_environment()
+    observability = ObservabilityService(settings.data_dir)
     folder_browser = FolderBrowser(settings)
     profile_auth = ProfileAuth(settings.data_dir, configured_owner)
     bus = bus or EventBus()
@@ -154,9 +170,12 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
     activity_history = ActivityHistory(settings.data_dir, retention=lambda: settings.get(RETENTION_KEY))
     sync_service = sync_service or SyncService(
         settings, bus, syncs, profiles=account_profiles, folders=folder_browser, history=activity_history,
+        observability=observability,
     )
     links = links or LinkStore(dir=Path(settings.env_path).parent, profiles=account_profiles)
-    transfers = transfers or TransferService(settings, bus, sync_service, profiles=account_profiles)
+    transfers = transfers or TransferService(
+        settings, bus, sync_service, profiles=account_profiles, observability=observability,
+    )
     resolve_cache = resolve_cache or ResolveCacheStore(
         settings, sync_service, profiles=account_profiles
     )
@@ -166,17 +185,20 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
         bus,
         PlaylistBackupStore(settings.data_dir, profiles=account_profiles, folders=folder_browser),
         profiles=account_profiles,
+        observability=observability,
     )
     imports = imports or ImportService(
         bus=bus,
         settings=settings,
         sync=sync_service,
         profiles=account_profiles,
+        observability=observability,
     )
 
     async def prune_history():
         while True:
             await asyncio.to_thread(activity_history.prune)
+            await asyncio.to_thread(observability.prune)
             await asyncio.to_thread(app.state.connection_attempts.expire_stale)
             await asyncio.sleep(3600)
 
@@ -212,8 +234,10 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
 
     app = FastAPI(title="SoundPush", lifespan=lifespan)
     app.add_middleware(AuditMutations, history=activity_history)
+    app.add_middleware(RequestContext, observability=observability)
     app.add_middleware(RequestSecurity, settings=settings, profile_auth=profile_auth)
     app.state.multiuser = False
+    app.state.observability = observability
     app.state.connection_attempts = ConnectionAttempts(settings.data_dir)
     app.state.profile_auth = profile_auth
     app.state.settings = settings

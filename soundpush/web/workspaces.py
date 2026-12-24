@@ -66,6 +66,12 @@ class UserWorkspace:
 
     def __init__(self, user_id: str, root_dir: Path, manager: "WorkspaceManager"):
         self.user_id = user_id
+        try:
+            user = manager.user_store.get_user(user_id) if getattr(manager, "user_store", None) else None
+        except Exception:
+            user = None
+        self.user_login = user.get("username") if isinstance(user, dict) else None
+        self.observability = getattr(manager, "observability", None)
         self.data_dir = (root_dir / "users" / user_id).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         owner_only(self.data_dir, directory=True)
@@ -100,10 +106,14 @@ class UserWorkspace:
             history=self.activity_history,
             engine_lock=manager.engine_lock,
             engine_scope=lambda: manager.active_engine_scope(self),
+            observability=self.observability,
+            user_id=self.user_id,
+            user_login=self.user_login,
         )
         self.links = LinkStore(dir=self.data_dir, profiles=self.account_profiles)
         self.transfers = TransferService(
-            self.settings, self.bus, self.sync, profiles=self.account_profiles
+            self.settings, self.bus, self.sync, profiles=self.account_profiles,
+            observability=self.observability, user_id=self.user_id, user_login=self.user_login,
         )
         self.resolve_cache = ResolveCacheStore(
             self.settings, self.sync, profiles=self.account_profiles
@@ -116,12 +126,18 @@ class UserWorkspace:
                 self.data_dir, profiles=self.account_profiles, folders=self.folders
             ),
             profiles=self.account_profiles,
+            observability=self.observability,
+            user_id=self.user_id,
+            user_login=self.user_login,
         )
         self.imports = ImportService(
             bus=self.bus,
             settings=self.settings,
             sync=self.sync,
             profiles=self.account_profiles,
+            observability=self.observability,
+            user_id=self.user_id,
+            user_login=self.user_login,
         )
         self.connection_attempts = ConnectionAttempts(self.data_dir)
         self._started = False
@@ -169,8 +185,9 @@ class UserWorkspace:
 class WorkspaceManager:
     """Lifecycle and ContextVar routing for per-user workspaces."""
 
-    def __init__(self, root_dir: Path | str, user_store):
+    def __init__(self, root_dir: Path | str, user_store, observability=None):
         self.root_dir = Path(root_dir).resolve()
+        self.observability = observability
         self.users_root = (self.root_dir / "users").resolve()
         self.users_root.mkdir(parents=True, exist_ok=True)
         owner_only(self.users_root, directory=True)

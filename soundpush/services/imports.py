@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import secrets
 import time
+import traceback
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -137,6 +139,9 @@ class ImportService:
         settings=None,
         sync=None,
         profiles=None,
+        observability=None,
+        user_id=None,
+        user_login=None,
     ):
         # `archive` in the Phase-1 sketch is the engine.archive module (conn helpers).
         self.archive = archive_module
@@ -144,6 +149,9 @@ class ImportService:
         self._settings = settings
         self._sync = sync
         self._profiles = profiles
+        self._observability = observability
+        self._user_id = user_id
+        self._user_login = user_login
         self._controls: dict[str, str] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._creation_starts: dict[str, asyncio.Task] = {}
@@ -205,6 +213,54 @@ class ImportService:
             return
         self.bus.publish(Event(time.time(), kind, tag, str(message), data))
 
+    def _record_failure(self, job_id: str, exc: BaseException, *, stage: str,
+                        error_code: str = "import_failed", detail: str | None = None):
+        """Store a redacted import failure and return its short error_id."""
+        error_id = secrets.token_hex(6)
+        observability = self._observability
+        if observability is None:
+            return error_id
+        job = None
+        try:
+            job = self._with_conn(lambda conn: self.archive.get_import_job(conn, job_id))
+        except Exception:
+            job = None
+        provider = None
+        if isinstance(job, dict):
+            account = job.get("destination_account") or ""
+            try:
+                provider = self._provider_of(account) if account else None
+            except Exception:
+                provider = None
+            if not provider:
+                provider = job.get("source_provider")
+        try:
+            observability.record(
+                level="error",
+                error_type=type(exc).__name__,
+                error_code=error_code,
+                message=redact_text(str(exc)) or type(exc).__name__,
+                detail=detail or traceback.format_exc(),
+                error_id=error_id,
+                provider=provider,
+                user_id=self._user_id,
+                user_login=self._user_login,
+                route="import_job",
+                method="RUN",
+                status_code=500,
+                metadata={
+                    "job_id": job_id,
+                    "import_id": job_id,
+                    "stage": stage,
+                    "source_provider": (job or {}).get("source_provider") if isinstance(job, dict) else None,
+                },
+                job_id=job_id,
+                import_id=job_id,
+            )
+        except Exception:
+            pass
+        return error_id
+
     # ------------------------------------------------------------------ mapping
 
     def _job_from_row(self, row: dict) -> ImportJob:
@@ -230,6 +286,7 @@ class ImportService:
             started_at=_parse_dt(row.get("started_at")),
             finished_at=_parse_dt(row.get("finished_at")),
             error=redact_data(row.get("error")),
+            error_id=row.get("error_id"),
             options_json=row.get("options_json") or "{}",
             total_tracks=int(row.get("total_tracks") or 0),
             matched_tracks=int(row.get("matched_tracks") or 0),
@@ -673,25 +730,55 @@ class ImportService:
         """Mark jobs stuck in matching/creating as failed after a process restart."""
         def recover(conn):
             rows = conn.execute(
-                "SELECT id FROM playlist_import WHERE status IN ('matching', 'creating')"
+                "SELECT id, destination_account, source_provider FROM playlist_import "
+                "WHERE status IN ('matching', 'creating')"
             ).fetchall()
             recovered = 0
             for row in rows:
                 job_id = row[0]
+                message = (
+                    "Process restarted while job was in progress. "
+                    "You can resume from the imports list."
+                )
+                error_id = secrets.token_hex(6)
                 self.archive.update_import_job(
                     conn,
                     job_id,
                     {
                         "status": ImportStatus.failed.value,
-                        "error": (
-                            "Process restarted while job was in progress. "
-                            "You can resume from the imports list."
-                        ),
+                        "error": message,
+                        "error_id": error_id,
                         "finished_at": _utc_now_iso(),
                     },
                 )
                 recovered += 1
                 log_warn(f"Recovered orphaned import job: {job_id}", tag="import")
+                if self._observability is not None:
+                    provider = None
+                    try:
+                        provider = self._provider_of(row[1]) if row[1] else None
+                    except Exception:
+                        provider = row[2]
+                    try:
+                        self._observability.record(
+                            level="error",
+                            error_type="ImportInterrupted",
+                            error_code="import_interrupted",
+                            message=message,
+                            detail=message,
+                            error_id=error_id,
+                            provider=provider or row[2],
+                            user_id=self._user_id,
+                            user_login=self._user_login,
+                            route="import_job",
+                            method="RUN",
+                            status_code=500,
+                            metadata={"job_id": job_id, "import_id": job_id, "stage": "recover"},
+                            job_id=job_id,
+                            import_id=job_id,
+                        )
+                    except Exception:
+                        pass
             return recovered
 
         return int(self._with_conn(recover) or 0)
@@ -1005,6 +1092,7 @@ class ImportService:
             started_at=row.get("started_at") or _utc_now_iso(),
             finished_at=None,
             error=None,
+            error_id=None,
             options_json=json.dumps(options, ensure_ascii=False),
         )
         self._tasks[job_id] = asyncio.create_task(self._match_job(job_id))
@@ -1242,14 +1330,16 @@ class ImportService:
             raise
         except Exception as exc:
             log_warn(f"import match failed: {exc!r}", tag="import")
+            error_id = self._record_failure(job_id, exc, stage="matching")
             self._set_status(
                 job_id,
                 ImportStatus.failed,
                 expected=ImportStatus.matching,
                 error=redact_text(exc),
+                error_id=error_id,
                 finished_at=_utc_now_iso(),
             )
-            self._emit("warn", f"import match failed: {exc}", data={"job_id": job_id})
+            self._emit("warn", f"import match failed: {exc}", data={"job_id": job_id, "error_id": error_id})
         finally:
             self._tasks.pop(job_id, None)
             self._controls.pop(job_id, None)
@@ -1465,14 +1555,16 @@ class ImportService:
             raise
         except Exception as exc:
             log_warn(f"import create failed: {exc!r}", tag="import")
+            error_id = self._record_failure(job_id, exc, stage="creating")
             self._set_status(
                 job_id,
                 ImportStatus.failed,
                 expected=ImportStatus.creating,
                 error=redact_text(exc),
+                error_id=error_id,
                 finished_at=_utc_now_iso(),
             )
-            self._emit("warn", f"import create failed: {exc}", data={"job_id": job_id})
+            self._emit("warn", f"import create failed: {exc}", data={"job_id": job_id, "error_id": error_id})
         finally:
             self._tasks.pop(job_id, None)
             self._controls.pop(job_id, None)
@@ -1693,6 +1785,7 @@ class ImportService:
             expected=ImportStatus.creating,
             finished_at=_utc_now_iso(),
             error=None,
+            error_id=None,
         ):
             return
         self._emit(

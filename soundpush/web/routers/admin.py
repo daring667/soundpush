@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
@@ -265,3 +267,121 @@ async def delete_user(user_id: str, request: Request):
     )
     await workspaces.delete_user_workspace(user_id)
     return {"ok": True}
+
+
+def _observability(request: Request):
+    service = getattr(request.app.state, "observability", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail="Observability service unavailable.")
+    return service
+
+
+def _parse_time(value: str | None) -> float | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        pass
+    candidate = raw
+    if candidate.endswith(("Z", "z")):
+        candidate = candidate[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"Invalid timestamp: {raw}")
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+@router.get("/errors/summary")
+async def errors_summary(request: Request, hours: float = Query(24, gt=0, le=24 * 365)):
+    _require_admin(request)
+    service = _observability(request)
+    return await run_in_threadpool(service.summary, hours)
+
+
+@router.get("/errors")
+async def list_errors(
+    request: Request,
+    level: str = "",
+    error_code: str = "",
+    user_id: str = "",
+    provider: str = "",
+    q: str = "",
+    from_: str = Query("", alias="from"),
+    to: str = "",
+    page: int = Query(1, ge=1),
+    limit: int = Query(50, ge=1, le=200),
+    fingerprint: str = "",
+    acknowledged: bool | None = None,
+    route: str = "",
+    error_id: str = "",
+    profile_id: str = "",
+):
+    _require_admin(request)
+    service = _observability(request)
+    from_ts = _parse_time(from_)
+    to_ts = _parse_time(to)
+    if from_ts is not None and to_ts is not None and from_ts > to_ts:
+        raise HTTPException(status_code=422, detail="'from' must not be later than 'to'.")
+    return await run_in_threadpool(
+        service.list_events,
+        level=level,
+        error_code=error_code,
+        user_id=user_id,
+        provider=provider,
+        q=q,
+        from_ts=from_ts,
+        to_ts=to_ts,
+        page=page,
+        limit=limit,
+        fingerprint_value=fingerprint,
+        acknowledged=acknowledged,
+        route=route,
+        error_id=error_id,
+        profile_id=profile_id,
+    )
+
+
+@router.post("/errors/acknowledge")
+async def acknowledge_errors(request: Request, body: dict = Body(...)):
+    _require_admin(request)
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="Request body must be an object.")
+    service = _observability(request)
+    fingerprints = body.get("fingerprints")
+    fingerprint = body.get("fingerprint")
+    targets: list[str] = []
+    if isinstance(fingerprint, str) and fingerprint.strip():
+        targets.append(fingerprint.strip())
+    if isinstance(fingerprints, list):
+        targets.extend(str(item).strip() for item in fingerprints if str(item).strip())
+    if not targets:
+        raise HTTPException(status_code=422, detail="fingerprint is required.")
+    updated = 0
+    for target in dict.fromkeys(targets):
+        updated += await run_in_threadpool(service.acknowledge_by_fingerprint, target)
+    return {"updated": updated}
+
+
+@router.get("/errors/{identifier}")
+async def get_error(identifier: str, request: Request):
+    _require_admin(request)
+    service = _observability(request)
+    event = await run_in_threadpool(service.get_event, identifier)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Error event not found.")
+    return event
+
+
+@router.post("/errors/{identifier}/acknowledge")
+async def acknowledge_error(identifier: str, request: Request):
+    _require_admin(request)
+    service = _observability(request)
+    event = await run_in_threadpool(service.acknowledge, identifier)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Error event not found.")
+    return event

@@ -11,7 +11,9 @@ import { EmptyState } from '@/components/ui/EmptyState'
 import { Modal } from '@/components/ui/Modal'
 import { ServiceLogo } from '@/components/ui/ServiceLogo'
 import { LoadingStatus, Skeleton } from '@/components/ui/Skeleton'
+import { Segmented } from '@/components/ui/Segmented'
 import { TextField } from '@/components/ui/TextField'
+import { AdminErrorsPanel } from '@/components/admin/AdminErrorsPanel'
 import { useOwnerSignIn } from '@/hooks/useOwnerSignIn'
 import { serviceLogoId } from '@/lib/constants'
 import { formatDateTime, formatNumber } from '@/lib/format'
@@ -24,6 +26,7 @@ export default function Admin() {
   const [deletingUser, setDeletingUser] = useState<AdminUserSummary | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [tab, setTab] = useState<'users' | 'errors'>('users')
 
   const isAdmin = currentUser?.role === 'admin'
   const { data, error, isLoading, mutate } = useSWR(
@@ -93,103 +96,119 @@ export default function Admin() {
         </p>
       </div>
 
-      {actionError && (
-        <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">
-          {actionError}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">
-          {errorMessage(error)}
-        </p>
-      )}
+      <Segmented
+        ariaLabel={t("Administration sections")}
+        value={tab}
+        onChange={(value) => setTab(value as 'users' | 'errors')}
+        options={[
+          { value: 'users', label: t("Users") },
+          { value: 'errors', label: t("Errors") },
+        ]}
+      />
 
-      {summary && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <StatCard label={t("Total users")} value={formatNumber(summary.total_users)} />
-          <StatCard label={t("Active users")} value={formatNumber(summary.active_users)} />
-          <StatCard label={t("Blocked users")} value={formatNumber(summary.disabled_users)} />
-          <StatCard label={t("Saved tracks")} value={formatNumber(summary.total_saved_tracks)} />
-        </div>
-      )}
+      {tab === 'users' ? (
+        <>
+          {actionError && (
+            <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">
+              {actionError}
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">
+              {errorMessage(error)}
+            </p>
+          )}
 
-      {isLoading && !data ? (
-        <LoadingStatus label={t("Loading users…")}>
-          <Skeleton className="h-48 w-full rounded-card" />
-        </LoadingStatus>
+          {summary && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <StatCard label={t("Total users")} value={formatNumber(summary.total_users)} />
+              <StatCard label={t("Active users")} value={formatNumber(summary.active_users)} />
+              <StatCard label={t("Blocked users")} value={formatNumber(summary.disabled_users)} />
+              <StatCard label={t("Saved tracks")} value={formatNumber(summary.total_saved_tracks)} />
+            </div>
+          )}
+
+          {isLoading && !data ? (
+            <LoadingStatus label={t("Loading users…")}>
+              <Skeleton className="h-48 w-full rounded-card" />
+            </LoadingStatus>
+          ) : (
+            <Card className="overflow-hidden">
+              <ul className="divide-y divide-border">
+                {users.map((u) => {
+                  const isSelf = u.id === currentUser?.id
+                  const busy = busyId === u.id
+                  return (
+                    <li key={u.id} className="flex flex-wrap items-center justify-between gap-4 p-4">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-text">{u.display_name || u.username}</span>
+                          <span className="font-mono text-xs text-text-3">@{u.username}</span>
+                          <span className={u.role === 'admin'
+                            ? 'rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-accent'
+                            : 'rounded bg-neutral-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-neutral'}>
+                            {u.role === 'admin' ? t("Admin") : t("User")}
+                          </span>
+                          {u.disabled && (
+                            <span className="rounded bg-danger-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-danger">
+                              {t("Blocked")}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-text-3">
+                          {t("{{tracks}} tracks · {{accounts}} accounts · {{syncs}} syncs", {
+                            tracks: formatNumber(u.saved_tracks_count),
+                            accounts: formatNumber(u.accounts_count),
+                            syncs: formatNumber(u.sync_jobs_count),
+                          })}
+                          {u.last_login_at ? ` · ${formatDateTime(u.last_login_at * 1000, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={<LuEye className="size-3.5" aria-hidden="true" />}
+                          onClick={() => setInspectingId(u.id)}
+                        >
+                          {t("Details")}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={isSelf || busy}
+                          icon={<LuUserCheck className="size-3.5" aria-hidden="true" />}
+                          onClick={() => void toggleRole(u)}
+                        >
+                          {u.role === 'admin' ? t("Make user") : t("Make admin")}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={isSelf || busy}
+                          icon={u.disabled ? <LuLockOpen className="size-3.5" aria-hidden="true" /> : <LuLock className="size-3.5" aria-hidden="true" />}
+                          onClick={() => void toggleDisabled(u)}
+                        >
+                          {u.disabled ? t("Unblock") : t("Block")}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={isSelf || busy}
+                          aria-label={t("Delete user")}
+                          icon={<LuTrash2 className="size-3.5 text-danger" aria-hidden="true" />}
+                          onClick={() => setDeletingUser(u)}
+                        />
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </Card>
+          )}
+        </>
       ) : (
-        <Card className="overflow-hidden">
-          <ul className="divide-y divide-border">
-            {users.map((u) => {
-              const isSelf = u.id === currentUser?.id
-              const busy = busyId === u.id
-              return (
-                <li key={u.id} className="flex flex-wrap items-center justify-between gap-4 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-text">{u.display_name || u.username}</span>
-                      <span className="font-mono text-xs text-text-3">@{u.username}</span>
-                      <span className={u.role === 'admin'
-                        ? 'rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-accent'
-                        : 'rounded bg-neutral-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-neutral'}>
-                        {u.role === 'admin' ? t("Admin") : t("User")}
-                      </span>
-                      {u.disabled && (
-                        <span className="rounded bg-danger-soft px-1.5 py-0.5 font-mono text-[10px] font-bold text-danger">
-                          {t("Blocked")}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 text-xs text-text-3">
-                      {t("{{tracks}} tracks · {{accounts}} accounts · {{syncs}} syncs", {
-                        tracks: formatNumber(u.saved_tracks_count),
-                        accounts: formatNumber(u.accounts_count),
-                        syncs: formatNumber(u.sync_jobs_count),
-                      })}
-                      {u.last_login_at ? ` · ${formatDateTime(u.last_login_at * 1000, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      icon={<LuEye className="size-3.5" aria-hidden="true" />}
-                      onClick={() => setInspectingId(u.id)}
-                    >
-                      {t("Details")}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={isSelf || busy}
-                      icon={<LuUserCheck className="size-3.5" aria-hidden="true" />}
-                      onClick={() => void toggleRole(u)}
-                    >
-                      {u.role === 'admin' ? t("Make user") : t("Make admin")}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={isSelf || busy}
-                      icon={u.disabled ? <LuLockOpen className="size-3.5" aria-hidden="true" /> : <LuLock className="size-3.5" aria-hidden="true" />}
-                      onClick={() => void toggleDisabled(u)}
-                    >
-                      {u.disabled ? t("Unblock") : t("Block")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={isSelf || busy}
-                      aria-label={t("Delete user")}
-                      icon={<LuTrash2 className="size-3.5 text-danger" aria-hidden="true" />}
-                      onClick={() => setDeletingUser(u)}
-                    />
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        </Card>
+        <AdminErrorsPanel users={users} onInspectUser={setInspectingId} />
       )}
 
       {inspectingId && (

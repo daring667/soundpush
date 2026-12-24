@@ -117,3 +117,74 @@ Short records of decisions that change SoundPush's architecture.
   and are redacted from details; rate limits guard poll frequency. Stage 2
   (structured error log and admin UI) can build on the `error_id` and event
   correlation already emitted here.
+
+## ADR-005: Structured logs and in-app error journal (observability B1)
+
+- **Status:** accepted (2026-12-24)
+- **Context:** Stage 2 of `../docs/PLAN_AUTH_AND_OBSERVABILITY.md` needs failures
+  to be traceable by `error_id` without SSH access to the host, while logs and
+  the journal must never contain tokens, cookies or OAuth callback codes.
+  Telegram alerting (Stage 3) is deferred until a bot and `chat_id` exist.
+- **Decision:**
+  - `diagnostics.py` redaction now also strips standalone `Bearer <token>`,
+    `Cookie:`/`Set-Cookie` headers and OAuth callback `code=` values, and
+    redacts secret-named metadata keys (`redact_data`). Structured field names
+    such as `error_code=` and `status_code=` are preserved.
+  - `services/observability.py` provides one-line JSON logging through
+    `log_structured`/`JsonLogFormatter`/`configure_json_logging`, wired in
+    `create_app` for both multiuser and legacy modes. Records carry
+    `ts` (ISO-8601 UTC), `level`, `logger`, `event`, safe identifiers
+    (`request_id`, `error_id`, `user_id`, `profile_id`, `provider`, `route`,
+    `method`, `status_code`, `duration_ms`, `job_id`, `error_type`,
+    `error_code`) plus redacted `message`/`detail`; request/response bodies,
+    query strings and `Authorization`/`Cookie` headers are never logged.
+  - `RequestContext` ASGI middleware sits between `AuditMutations` and
+    `RequestSecurity` (`AuditMutations` → `RequestContext` → `RequestSecurity`).
+    `RequestSecurity` accepts a valid incoming `X-Request-ID`
+    (`[A-Za-z0-9._:-]{8,64}`) or generates 24 hex characters and returns it on
+    the response. `RequestContext` measures duration, logs one `http_request`
+    line per request, and for any response `>= 500` without `X-Error-Id`
+    creates a 12-hex `error_id`, adds `X-Error-Id` and `error_id` to the JSON
+    body, and records it in `error_events`. Unhandled exceptions return a JSON
+    500 with `detail: "Internal server error"` and `error_id`, and are stored
+    once as `unhandled_exception`. Routers/services use `record_failure` to
+    classify and store connection/background failures.
+  - `ObservabilityService` owns `data/observability.db` (SQLite, WAL enabled
+    before transactions, `RLock`, `BEGIN IMMEDIATE`, owner-only `0600`). Table
+    `error_events` stores `id, ts, level, error_code, error_id, fingerprint,
+    user_id, user_login, profile_id, provider, route, method, status_code,
+    message, detail, metadata_json, acknowledged_at, alerted_at`. Fingerprint
+    is `sha256(error_type|route|error_code|provider)[:32]`; repeated writes
+    with the same `error_id` are idempotent; optional dedupe prevents spam.
+    Retention is `SOUNDPUSH_ERROR_RETENTION_DAYS` (default 30 days), pruned on
+    startup and hourly in both modes.
+  - Expected 4xx connection outcomes (`attempt_expired`, `rate_limited`,
+    `config_invalid`) are logged but not stored in `error_events`; real
+    connection failures (`access_denied`, config/provider errors, `needs_reauth`)
+    are stored with user/provider/profile fields.
+  - `ImportService`, `SyncService`, `TransferService` and
+    `PlaylistBackupService` accept observability and user context from the
+    workspace (or legacy app) and record failed imports (`import_interrupted`),
+    syncs (`sync_failed`), transfers (`transfer_failed`) and backups
+    (`backup_failed`) with `job_id`/`import_id`/`sync_run_id` metadata.
+    `ImportJob`/`playlist_import` gained an `error_id` column (migrated on
+    startup) and the UI shows it to the affected user.
+  - Admin-only API: `GET /api/admin/errors` (filters `level`, `error_code`,
+    `user_id`, `provider`, `q`, `from`, `to`, `route`, `error_id`,
+    `profile_id`, `fingerprint`, `acknowledged`; pagination; grouped issues and
+    counts), `GET /api/admin/errors/{id_or_error_id}`,
+    `POST /api/admin/errors/{id_or_error_id}/acknowledge`,
+    `POST /api/admin/errors/acknowledge` (bulk by `fingerprint` or
+    `fingerprints`), and `GET /api/admin/errors/summary?hours=24`.
+  - Admin UI (`pages/Admin.tsx` + `components/admin/AdminErrorsPanel.tsx`)
+    adds a "Users / Errors" segmented tab with summary cards, user/service/
+    level/period filters, debounced search, fingerprint groups, expandable
+    details/metadata, copy `error_id`, single/group acknowledge and a link to
+    the user details modal. New strings are translated in all 16 locales.
+    Connection wizard and import views already display `Error ID`.
+- **Consequences:** support can locate any failure by error ID, user, service
+  or time window without host access, and the redaction path is covered by
+  unit/API/e2e tests. Uvicorn's own handlers, when present, reuse the JSON
+  formatter so container logs stay one JSON object per line. Telegram alerts
+  and external log stacks (Loki/Grafana/OpenObserve) remain separate future
+  stages.

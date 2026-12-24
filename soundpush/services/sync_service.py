@@ -17,6 +17,7 @@ through the EventBus.
 import asyncio
 import os
 import time
+import traceback
 from dataclasses import asdict
 from contextlib import asynccontextmanager
 
@@ -55,13 +56,17 @@ def next_boundary_delay(now, interval):
 
 class SyncService:
     def __init__(self, settings, bus, syncs=None, profiles=None, folders=None, *, history=None,
-                 engine_lock=None, engine_scope=None):
+                 engine_lock=None, engine_scope=None, observability=None, user_id=None,
+                 user_login=None):
         self._settings = settings
         self._bus = bus
         self._syncs = syncs or SyncStore()
         self._profiles = profiles
         self._folders = folders
         self._history = history
+        self._observability = observability
+        self._user_id = user_id
+        self._user_login = user_login
         self._running_job = None       # id of the job currently holding the lock, or None
         self._running_mode = None      # "preview" | "execute" while a pass runs
         self._running_log = None
@@ -108,6 +113,33 @@ class SyncService:
         if opts.download_dir and self._folders is not None:
             opts.download_dir = str(self._folders.directory(opts.download_dir, writable=True))
         return opts
+
+    def _record_failure(self, job, job_id, *, error_code, message, detail=None,
+                        error_type="sync_failed", metadata=None, status_code=500):
+        observability = self._observability
+        if observability is None:
+            return
+        try:
+            meta = {"job_id": job_id, "job_name": getattr(job, "name", "")}
+            if metadata:
+                meta.update(metadata)
+            observability.record(
+                level="error",
+                error_type=error_type,
+                error_code=error_code,
+                message=message,
+                detail=detail,
+                provider=getattr(job, "source", None) or None,
+                user_id=self._user_id,
+                user_login=self._user_login,
+                route="sync_job",
+                method="RUN",
+                status_code=status_code,
+                metadata=meta,
+                job_id=job_id,
+            )
+        except Exception:
+            pass
 
     async def run_job(self, job_id, execute=False):
         """Run one job's pass, serialized on the shared lock. A duplicate trigger
@@ -170,6 +202,33 @@ class SyncService:
                         end = self._emit("summary", f"{job.name}: pass finished", "sync", summary)
                     if run_log is not None:
                         run_log.append(end)
+                    if not summary.get("interrupted"):
+                        failed_targets = [
+                            target for target in (summary.get("per_target") or ())
+                            if target.get("failed") or target.get("error")
+                        ]
+                        if summary.get("error") or not summary.get("ok") or failed_targets:
+                            detail_bits = []
+                            for target in failed_targets[:5]:
+                                detail_bits.append(
+                                    f"{target.get('provider') or target.get('target') or 'target'}: "
+                                    f"{redact_text(target.get('error') or 'failed')}"
+                                )
+                            self._record_failure(
+                                job, job_id,
+                                error_code="sync_failed",
+                                message=(
+                                    f"{job.name}: "
+                                    f"{redact_text(summary.get('error')) if summary.get('error') else 'sync pass failed'}"
+                                ),
+                                detail="\n".join(detail_bits) or None,
+                                error_type="SyncPassFailure",
+                                metadata={
+                                    "execute": bool(execute),
+                                    "failed_targets": [t.get("provider") or t.get("target") for t in failed_targets[:10]],
+                                    "stage": "summary",
+                                },
+                            )
                 except asyncio.CancelledError:
                     summary = {"interrupted": "stop"}
                     raise
@@ -183,6 +242,14 @@ class SyncService:
                     failure = self._emit("warn", f"{job.name}: pass failed: {error}", "sync")
                     if run_log is not None:
                         run_log.append(failure)
+                    self._record_failure(
+                        job, job_id,
+                        error_code="sync_failed",
+                        message=f"{job.name}: pass failed: {error}",
+                        detail=traceback.format_exc(),
+                        error_type=type(e).__name__,
+                        metadata={"execute": bool(execute), "stage": "pass"},
+                    )
                 finally:
                     try:
                         if run_log is not None:
