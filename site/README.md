@@ -3,7 +3,7 @@
 `https://daring667.github.io/soundpush/` is now a minimal redirect page to the
 main SoundPush instance:
 
-**https://homeserver.tail4f778c.ts.net:8443/**
+**https://soundpush.tail4f778c.ts.net:8443/**
 
 GitHub Pages cannot send HTTP 301/308 redirects or proxy requests, so the site
 uses an HTML meta refresh plus a JavaScript `location.replace()` fallback for
