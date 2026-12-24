@@ -209,10 +209,10 @@ function connectGuides(): Record<string, ConnectGuideContent> { return {
   yandex: {
     intro: t("Sign in with Yandex using a short device code, or paste your own Yandex Music OAuth token."),
     steps: [
-      <>{t("Click Connect to start the Yandex device flow and enter the short code on the Yandex confirmation page.")}</>,
-      <>{t("If device authorization is unavailable for your account, paste your own Yandex Music OAuth access token into the fallback field below.")}</>,
+      <>{t("Click Connect to get a short code and QR link.")}</>,
+      <>{t("Open the Yandex sign-in page and enter the code; if it is unavailable, paste your token below.")}</>,
     ],
-    link: { href: 'https://music.yandex.ru/', label: t("Open Yandex Music") },
+    link: { href: 'https://oauth.yandex.ru/device', label: t("Open the Yandex sign-in page") },
   },
   soundcloud: {
     intro: t("SoundCloud uses a shared SoundCloud OAuth app configured once by the SoundPush administrator."),
