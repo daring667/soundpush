@@ -346,7 +346,7 @@ pnpm -C frontend exec playwright install chromium
   `SOUNDPUSH_ENVIRONMENT=development` включает плашку «DEV — test version».
 - `pages.yml` публикует `site/` на `https://daring667.github.io/soundpush/` — это минимальный
   клиентский редирект (`meta refresh` + `location.replace`) на основной сайт
-  `https://homeserver.tail4f778c.ts.net:8443/` (`index.html`, `404.html`, `noindex`). GitHub Pages
+  `https://soundpush.tail4f778c.ts.net:8443/` (`index.html`, `404.html`, `noindex`). GitHub Pages
   не умеет HTTP 301/308 и проксирование; старая витрина, её сборка и ассеты удалены (ADR-007).
 
 ## Connection Center (Этап 1 плана авторизации)
@@ -395,8 +395,10 @@ pnpm -C frontend exec playwright install chromium
 - Локальные проверки: `pytest tests/ -q` — **2669 passed, 1 skipped**;
   `pnpm -C frontend lint`, `i18n:check` (16 языков, 1722 сообщений), `test:unit` (23),
   `build`, `test:e2e` — зелёные.
-- Production на `7c2a82c` (`homeserver`), `soundpush.service` active, `/health` → `{"ok":true}`;
-  Telegram-алерты и healthcheck-таймер активны (реальный алерт и агрегированный повтор проверены).
+- Production на `v0.10.1` (`3c5e33f`), контейнер `localhost/soundpush:prod-3c5e33fdc36f`, `https://soundpush.tail4f778c.ts.net:8443/`, `/health` → `{"ok":true}`; старый адрес `https://homeserver.tail4f778c.ts.net:8443/` временно разрешён и работает.
+  Development — `https://soundpush-dev.tail4f778c.ts.net/` (только tailnet, ветка `dev`).
+  `soundpush-deploy.timer` отключён, Production обновляется вручную на выбранный ref/digest;
+  Telegram-алерты и healthcheck-таймер активны (healthcheck смотрит на новый Production-адрес).
 - Открытые вопросы: закрытая регистрация/инвайты, git-история, живая проверка Яндекса.
 
 ## История состояния (2026-12-21)
