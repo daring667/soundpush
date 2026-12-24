@@ -99,7 +99,7 @@ async function main() {
 
   try {
     for (const width of [375, 430, 1280]) {
-      const context = await browser.newContext()
+      const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] })
       const page = await context.newPage()
       await page.setViewportSize({ width, height: 900 })
       page.on('pageerror', error => errors.push(error.message))
@@ -132,31 +132,60 @@ async function main() {
       await spotifyCard.getByText('Your session has expired. Reconnect to continue syncing this account.', { exact: true }).waitFor()
       await spotifyCard.getByRole('button', { name: 'Reconnect', exact: true }).click()
       const spotifyDialog = page.getByRole('dialog')
-      await spotifyDialog.getByLabel('sp_dc cookie').fill('mock-cookie')
+      // The compact Spotify guide starts collapsed and switches by browser.
+      const spotifyGuide = spotifyDialog.locator('details').filter({ hasText: 'Where to find sp_dc' })
+      assert.equal(await spotifyGuide.getByText('Storage', { exact: false }).isVisible(), false, 'Spotify guide starts collapsed')
+      await spotifyGuide.locator('summary').click()
+      await spotifyGuide.getByRole('tab', { name: 'Firefox', exact: true }).click()
+      await spotifyGuide.getByText('Storage', { exact: false }).first().waitFor()
+      await spotifyGuide.getByRole('tab', { name: 'Safari', exact: true }).click()
+      await spotifyGuide.getByText('Show features for web developers', { exact: false }).waitFor()
+      await spotifyGuide.getByRole('tab', { name: 'Chrome / Edge', exact: true }).click()
+      await spotifyGuide.getByText('Application', { exact: false }).waitFor()
+      // Paste from clipboard fills sp_dc without another keyboard paste.
+      await page.evaluate(() => navigator.clipboard.writeText('mock-cookie'))
+      await spotifyDialog.getByRole('button', { name: 'Paste from clipboard', exact: true }).click()
+      await page.waitForFunction(() => [...document.querySelectorAll('input[type="password"]')]
+        .some((input) => input.value === 'mock-cookie'), null, { timeout: 5000 })
+      assert.equal(await spotifyDialog.getByLabel('sp_dc cookie').inputValue(), 'mock-cookie', 'Paste from clipboard fills sp_dc')
       await spotifyDialog.getByRole('button', { name: 'Connect', exact: true }).click()
       await spotifyDialog.getByText("This service isn't configured on the server yet. Ask the administrator to set up the shared sign-in app.", { exact: true }).waitFor()
       await spotifyDialog.getByText('Error code: config_missing', { exact: true }).waitFor()
       await spotifyDialog.getByText('Error ID: err-123', { exact: true }).waitFor()
       await page.keyboard.press('Escape')
 
-      // SoundCloud redirect handshake.
+      // SoundCloud redirect handshake starts automatically when the wizard
+      // opens; the blank tab opened inside the click is navigated to sign-in.
       const scCard = page.locator('[data-tour="account-card"]').filter({ has: page.getByRole('heading', { name: 'SoundCloud', exact: true }) })
+      const popupPromise = context.waitForEvent('page')
       await scCard.getByRole('button', { name: 'Connect', exact: true }).click()
+      const scPopup = await popupPromise
       const scDialog = page.getByRole('dialog')
-      await scDialog.getByRole('button', { name: 'Connect', exact: true }).click()
       await scDialog.getByRole('link', { name: 'Continue to sign in', exact: true }).waitFor()
+      assert.equal(await scDialog.getByRole('button', { name: 'Connect', exact: true }).count(), 0,
+        'SoundCloud starts the redirect handshake without another Connect click')
+      await scPopup.waitForURL(/\/oauth\/soundcloud\/start\?attempt=sc-attempt$/)
+      await scPopup.close()
       await scDialog.getByRole('timer').waitFor()
       await scDialog.getByRole('button', { name: 'Cancel', exact: true }).waitFor()
       await page.keyboard.press('Escape')
 
-      // Yandex device flow with fallback token field and QR.
+      // Yandex device flow starts automatically too, with the fallback token
+      // still reachable under "Other ways to connect".
       const yaCard = page.locator('[data-tour="account-card"]').filter({ has: page.getByRole('heading', { name: 'Яндекс Музыка', exact: true }) })
       await yaCard.getByRole('button', { name: 'Connect', exact: true }).click()
       const yaDialog = page.getByRole('dialog')
-      await yaDialog.getByRole('button', { name: 'Save and continue', exact: true }).click()
       await yaDialog.getByText('YA-DE-V1CE', { exact: true }).waitFor()
       await yaDialog.getByRole('img', { name: 'QR code for the sign-in page' }).waitFor()
-      await yaDialog.getByRole('link', { name: 'Open the sign-in page', exact: true }).waitFor()
+      const yandexSignIn = yaDialog.getByRole('link', { name: 'Open and copy code', exact: true })
+      assert.equal(await yandexSignIn.getAttribute('href'), 'https://oauth.yandex.ru/device?user_code=YA-DE-V1CE')
+      assert.equal(await yaDialog.getByRole('button', { name: 'Connect', exact: true }).count(), 0,
+        'Yandex starts the device flow without another Connect click')
+      const otherWays = yaDialog.locator('details').filter({ hasText: 'Other ways to connect' })
+      await otherWays.locator('summary').click()
+      const yandexToken = otherWays.getByLabel('Yandex Music OAuth token')
+      await yandexToken.waitFor()
+      assert.equal(await yandexToken.getAttribute('type'), 'password')
       for (let i = 0; i < 30 && pollCount === 0; i++) await page.waitForTimeout(100)
       assert.ok(pollCount > 0, 'device attempt polls by attempt_id')
       await page.keyboard.press('Escape')
@@ -175,6 +204,24 @@ async function main() {
     await page.goto(base + '/accounts', { waitUntil: 'networkidle' })
     await page.waitForTimeout(300)
     await context.close()
+    // Handheld Spotify explains why the cookie needs a computer and offers
+    // the page link instead of impossible desktop dev-tools steps.
+    const mobileContext = await browser.newContext({
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    })
+    const mobilePage = await mobileContext.newPage()
+    mobilePage.on('pageerror', error => errors.push(error.message))
+    await installMocks(mobilePage)
+    await mobilePage.goto(base + '/accounts', { waitUntil: 'networkidle' })
+    await mobilePage.locator('[data-tour="account-card"]')
+      .filter({ has: mobilePage.getByRole('heading', { name: 'Spotify', exact: true }) })
+      .getByRole('button', { name: 'Reconnect', exact: true }).click()
+    const mobileSpotify = mobilePage.getByRole('dialog')
+    await mobileSpotify.getByText('Connect Spotify on a computer', { exact: true }).waitFor()
+    await mobileSpotify.getByRole('button', { name: 'Copy page link', exact: true }).waitFor()
+    assert.equal(await mobileSpotify.getByRole('link', { name: 'Open Spotify web player', exact: true }).count(), 0)
+    assert.equal(await mobileSpotify.getByText('Where to find sp_dc', { exact: true }).count(), 0)
+    await mobileContext.close()
     assert.equal(errors.length, 0, `no page errors: ${errors.join('; ')}`)
     console.log(`PASS: connection center QR/timer/cancel/retry/errors/mobile 375-430 (${pollCount} polls)`)
   } finally {
