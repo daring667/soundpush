@@ -106,6 +106,18 @@ async function main() {
       Object.assign(accounts.find(row => row.id === 'audiomack'), { show_in_accounts: false, state: 'unconfigured' })
       return send({ ok: true })
     }
+    if (url.pathname === '/api/accounts/cloud/connect' && request.method() === 'POST') {
+      const now = Math.floor(Date.now() / 1000)
+      return send({ kind: 'redirect', attempt_id: 'cloud-attempt', url: '/oauth/soundcloud/start?attempt=cloud-attempt',
+        redirect_uri: base + '/oauth/soundcloud/callback', state: 'awaiting_user',
+        expires_at: now + 900, remaining_seconds: 900 })
+    }
+    if (url.pathname === '/api/accounts/cloud/connections/cloud-attempt' && request.method() === 'GET') {
+      const now = Math.floor(Date.now() / 1000)
+      return send({ attempt_id: 'cloud-attempt', profile_id: 'cloud', provider: 'soundcloud', kind: 'redirect',
+        state: 'awaiting_user', url: '/oauth/soundcloud/start?attempt=cloud-attempt',
+        redirect_uri: base + '/oauth/soundcloud/callback', expires_at: now + 900, remaining_seconds: 900 })
+    }
     if (url.pathname === '/api/accounts/cloud/soundcloud/browser') {
       const account = accounts.find(row => row.id === 'cloud')
       account.browser_mode = request.method() === 'POST'
@@ -183,7 +195,9 @@ async function main() {
     assert.ok((await connected.boundingBox()).y < (await page.getByRole('heading', { name: 'Apple Music' }).boundingBox()).y)
     await amazon.getByRole('button', { name: 'Reconnect', exact: true }).click()
     const amazonDialog = page.getByRole('dialog', { name: 'Connect Amazon Music', exact: true })
-    assert.equal(await amazonDialog.getByRole('link', { name: 'music.amazon.com', exact: true }).getAttribute('href'), 'https://music.amazon.com/')
+    const amazonGuide = amazonDialog.locator('details').filter({ hasText: 'How to get these' })
+    await amazonGuide.locator('summary').click()
+    assert.equal(await amazonGuide.getByRole('link', { name: 'music.amazon.com', exact: true }).getAttribute('href'), 'https://music.amazon.com/')
     await amazonDialog.getByText('Leave the optional config.json response field blank if Amazon returns device details without an access token.', { exact: true }).waitFor()
     const amazonFields = await amazonDialog.locator('textarea').evaluateAll(fields => fields.map(field => field.labels[0].textContent.trim()))
     assert.equal(amazonFields.length, 2)
@@ -267,14 +281,21 @@ async function main() {
     const setup = page.getByRole('dialog', { name: /^Connect ListenBrainz · / })
     await setup.waitFor()
     assert.deepEqual(profiles, [{ provider: 'listenbrainz', label: '', reuse_default: true }])
-    const name = setup.getByRole('textbox', { name: 'Profile label', exact: true })
-    await name.fill('  GAANA  ')
-    await setup.getByRole('button', { name: 'Save', exact: true }).click()
-    await setup.getByText('That profile name is already in use.', { exact: true }).waitFor()
-    await name.fill('Test listener')
-    await setup.getByRole('button', { name: 'Save', exact: true }).click()
-    await setup.getByRole('heading', { name: 'Connect ListenBrainz · Test listener', exact: true }).waitFor()
+    assert.equal(await setup.getByLabel('Profile label', { exact: true }).count(), 0,
+      'profile naming is no longer part of the primary connect wizard')
     await setup.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.waitForSelector('h3:has-text("ListenBrainz · ListenBrainz 2")')
+    const addedCard = page.locator('[data-tour="account-card"]').filter({
+      has: page.getByRole('heading', { name: 'ListenBrainz · ListenBrainz 2', exact: true }),
+    })
+    await addedCard.getByRole('button', { name: 'Rename', exact: true }).click()
+    const name = addedCard.getByRole('textbox', { name: 'Profile label', exact: true })
+    await name.fill('  GAANA  ')
+    await addedCard.getByRole('button', { name: 'Save', exact: true }).click()
+    await addedCard.getByText('That profile name is already in use.', { exact: true }).waitFor()
+    await name.fill('Test listener')
+    await addedCard.getByRole('button', { name: 'Save', exact: true }).click()
+    await page.getByRole('heading', { name: 'ListenBrainz · Test listener', exact: true }).waitFor()
     await page.evaluate(() => localStorage.setItem('soundpush-theme', 'light'))
     await page.reload()
     await picker.click()
@@ -335,11 +356,16 @@ async function main() {
     await page.goto(base + '/accounts')
     console.log("PASS: Accounts puts attention first, links Amazon Music, and shows connection refresh progress. The dashboard omits unadded services and has no What's new button.")
     const cloudCard = page.locator('[data-tour="account-card"]').filter({ has: page.getByRole('heading', { name: 'SoundCloud', exact: true }) })
+    const cloudPopupPromise = page.context().waitForEvent('page')
     await cloudCard.getByRole('button', { name: 'Connect', exact: true }).click()
+    const cloudPopup = await cloudPopupPromise
     const cloudDialog = page.getByRole('dialog')
     await cloudDialog.getByText(base + '/oauth/soundcloud/callback', { exact: true }).waitFor()
+    await cloudDialog.getByRole('link', { name: 'Continue to sign in', exact: true }).waitFor()
     assert.equal(await cloudDialog.locator('input[type="password"]').count(), 0)
-    assert.equal(await cloudDialog.getByRole('button', { name: 'Connect', exact: true }).isEnabled(), true)
+    assert.equal(await cloudDialog.getByRole('button', { name: 'Connect', exact: true }).count(), 0,
+      'SoundCloud sign-in starts automatically')
+    await cloudPopup.close()
     await cloudDialog.getByText('No-quota mode', { exact: true }).click()
     await cloudDialog.getByText('/me/library/all', { exact: true }).waitFor()
     const browserRequest = "curl 'https://api-v2.soundcloud.com/me/library/all?client_id=mock-app' -H 'authorization: OAuth mock-token'"
@@ -355,14 +381,17 @@ async function main() {
     await cloudDialog.getByText('No-quota mode is on.', { exact: true }).waitFor()
     await cloudDialog.getByRole('button', { name: 'Refresh browser session' }).waitFor()
     await cloudDialog.getByRole('button', { name: 'Switch back to OAuth' }).click()
-    await cloudDialog.getByRole('button', { name: 'Connect', exact: true }).waitFor()
+    await cloudDialog.getByRole('link', { name: 'Continue to sign in', exact: true }).waitFor()
     await page.keyboard.press('Escape')
     await cloudDialog.waitFor({ state: 'hidden' })
     for (const [name, provider, hint] of guideSteps) {
       const card = page.locator('[data-tour="account-card"]').filter({ has: page.getByRole('heading', { name, exact: true }) })
       await card.getByRole('button', { name: 'Connect', exact: true }).click()
       const dialog = page.getByRole('dialog')
-      const guide = dialog.locator('details[open]').filter({ hasText: 'How to get these' })
+      const guide = dialog.locator('details').filter({ hasText: 'How to get these' })
+      assert.equal(await guide.getByText(hint, { exact: false }).first().isVisible(), false,
+        `${provider} guide starts collapsed`)
+      await guide.locator('summary').click()
       assert.equal(await guide.getByText(hint, { exact: false }).first().isVisible(), true)
       if (provider === 'anghami') {
         assert.equal(await guide.getByRole('link', { name: 'Anghami', exact: true }).getAttribute('href'),
@@ -403,7 +432,9 @@ async function main() {
     const gaanaCard = page.locator('[data-tour="account-card"]').filter({ has: page.getByRole('heading', { name: 'Gaana', exact: true }) })
     await gaanaCard.getByRole('button', { name: 'Connect', exact: true }).click()
     const publicDialog = page.getByRole('dialog')
-    await publicDialog.locator('details[open]').getByText('Open a public playlist in your browser', { exact: false }).waitFor()
+    const gaanaGuide = publicDialog.locator('details').filter({ hasText: 'How to get these' })
+    await gaanaGuide.locator('summary').click()
+    await gaanaGuide.getByText('Open a public playlist in your browser', { exact: false }).waitFor()
     assert.equal(await publicDialog.locator('input[type="password"]').count(), 0)
     assert.equal(await publicDialog.getByRole('button', { name: 'Connect', exact: true }).isDisabled(), true)
     const gaanaUrl = 'https://gaana.com/playlist/gaana-dj-gaana-international-top-50'

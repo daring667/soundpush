@@ -17,6 +17,7 @@ import { useFeature } from '@/hooks/useAppEnvironment'
 import { useOwnerSignIn } from '@/hooks/useOwnerSignIn'
 import { useSyncStatus } from '@/hooks/useSyncStatus'
 import { isListedAccount, needsSoundCloudVerification } from '@/lib/accountCapabilities'
+import { closeBlankPopup, preopenSoundCloudWindow } from '@/lib/connectPopup'
 import type { Account } from '@/types'
 
 const ALL_PROVIDERS = [
@@ -48,6 +49,7 @@ export default function Accounts() {
   const { status } = useSyncStatus(syncEnabled)
   const [adding, setAdding] = useState(false)
   const [setup, setSetup] = useState<Account | null>(null)
+  const [setupPopup, setSetupPopup] = useState<Window | null>(null)
   const [addError, setAddError] = useState<string | null>(null)
   const [updating, setUpdating] = useState<string[]>([])
   const [nowMs, setNowMs] = useState(() => Date.now())
@@ -133,12 +135,17 @@ export default function Accounts() {
 
   async function addProfile(provider: ServiceId | '') {
     if (!provider || adding) return
+    // SoundCloud redirects to its sign-in page; open the tab inside this click
+    // so popup blockers allow it, then let the wizard navigate it.
+    const popup = preopenSoundCloudWindow(provider)
     setAdding(true)
     setAddError(null)
     try {
       setSetup(await api.addAccount(provider, ''))
+      setSetupPopup(popup)
       void refresh()
     } catch (err) {
+      closeBlankPopup(popup)
       setAddError(errorMessage(err))
     } finally {
       setAdding(false)
@@ -232,9 +239,9 @@ export default function Accounts() {
         <ConnectWizardModal
           account={setup}
           open
-          editName
-          onClose={() => setSetup(null)}
-          onConnected={() => { setSetup(null); void refreshAccount(setup.id) }}
+          preopenedWindow={setupPopup}
+          onClose={() => { setSetup(null); setSetupPopup(null) }}
+          onConnected={() => { setSetup(null); setSetupPopup(null); void refreshAccount(setup.id) }}
           onChanged={() => void refreshAccount(setup.id)}
         />
       )}

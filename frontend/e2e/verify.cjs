@@ -5,6 +5,7 @@
 // Usage: `pnpm test:e2e` (assumes `pnpm build` has already run) or
 // `pnpm test:e2e:ci` (builds first) from `frontend/`. Exits non-zero on any
 // failed check so it's CI-safe.
+const assert = require('node:assert/strict')
 const path = require('node:path')
 const fs = require('node:fs')
 const { spawn } = require('node:child_process')
@@ -2317,8 +2318,11 @@ async function main() {
         .locator('xpath=ancestor::div[contains(@class,"rounded-card")][1]')
         .getByRole('button', { name: 'Connect', exact: true })
         .click()
-      await page.getByRole('dialog').getByRole('button', { name: 'Connect', exact: true }).click()
-      await page.waitForSelector('text=Open the sign-in page')
+      const ytmusicDialog = page.getByRole('dialog')
+      await ytmusicDialog.getByRole('link', { name: 'Open and copy code', exact: true }).waitFor()
+      await ytmusicDialog.getByText('ABCD-WXYZ', { exact: true }).waitFor()
+      assert.equal(await ytmusicDialog.getByRole('button', { name: 'Connect', exact: true }).count(), 0,
+        'YouTube Music device flow starts automatically')
       await checkOverflow(page, `ConnectWizard device step @ ${width}`, results)
       await shot(page, `connect-wizard-device-${width}`)
       await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
@@ -2424,6 +2428,11 @@ async function main() {
         .getByRole('button', { name: 'Reconnect', exact: true })
         .click()
       await page.waitForSelector('text=Connect Apple Music')
+      const appleGuide = page.getByRole('dialog').locator('details').filter({ hasText: 'How to get these' })
+      await appleGuide.waitFor()
+      assert.equal(await appleGuide.getByRole('link', { name: 'music.apple.com', exact: true }).isVisible(), false,
+        'Apple guide starts collapsed')
+      await appleGuide.locator('summary').click()
       const appleLink = page.getByRole('link', { name: 'music.apple.com', exact: true })
       const appleLinkHref = await appleLink.getAttribute('href')
       const appleLinkTarget = await appleLink.getAttribute('target')
@@ -2455,6 +2464,14 @@ async function main() {
         .click()
       await page.waitForSelector('text=Connect Spotify')
       const spotifyDialog = page.getByRole('dialog')
+      const spotifyGuide = spotifyDialog.locator('details').filter({ hasText: 'Where to find sp_dc' })
+      await spotifyGuide.waitFor()
+      assert.equal(await spotifyGuide.getByRole('tab', { name: 'Firefox', exact: true }).isVisible(), false,
+        'Spotify guide starts collapsed')
+      await spotifyGuide.locator('summary').click()
+      await spotifyGuide.getByRole('tab', { name: 'Chrome / Edge', exact: true }).waitFor()
+      await spotifyGuide.getByRole('tab', { name: 'Firefox', exact: true }).waitFor()
+      await spotifyGuide.getByRole('tab', { name: 'Safari', exact: true }).waitFor()
       const spotifyLink = spotifyDialog.getByRole('link', { name: 'Open Spotify web player', exact: true })
       const spotifyLinkHref = await spotifyLink.getAttribute('href')
       const spotifyLinkTarget = await spotifyLink.getAttribute('target')
@@ -4315,13 +4332,20 @@ async function main() {
       await page.getByRole('button', { name: 'Add account', exact: true }).click()
       await page.getByRole('option', { name: 'Spotify', exact: true }).click()
       const setup = page.getByRole('dialog', { name: /^Connect Spotify · / })
-      await setup.getByLabel('Profile label', { exact: true }).fill('Work')
-      await setup.getByRole('button', { name: 'Save', exact: true }).click()
-      await setup.getByRole('heading', { name: 'Connect Spotify · Work', exact: true }).waitFor()
+      await setup.waitFor()
+      assert.equal(await setup.getByLabel('Profile label', { exact: true }).count(), 0,
+        'profile label is not part of the primary connect flow')
       await setup.getByRole('button', { name: 'Close', exact: true }).click()
+      await page.waitForSelector('h3:has-text("Spotify · Spotify 3")')
+      const addedCard = page.locator('[data-tour="account-card"]').filter({
+        has: page.getByRole('heading', { name: 'Spotify · Spotify 3', exact: true }),
+      })
+      await addedCard.getByRole('button', { name: 'Rename', exact: true }).click()
+      await addedCard.getByLabel('Profile label', { exact: true }).fill('Work')
+      await addedCard.getByRole('button', { name: 'Save', exact: true }).click()
       await page.waitForSelector('h3:has-text("Spotify · Work")')
       const addedOk = await page.getByRole('heading', { name: 'Spotify · Work', exact: true }).isVisible()
-      console.log(`${addedOk ? 'ok        ' : 'FAIL      '} Accounts adds and renders a labeled provider profile`)
+      console.log(`${addedOk ? 'ok        ' : 'FAIL      '} Accounts adds a profile and renames it from the card`)
       if (!addedOk) results.push({ label: 'accounts add profile', overflow: true })
 
       await page.goto(BASE_URL + '/transfers', { waitUntil: 'networkidle' })

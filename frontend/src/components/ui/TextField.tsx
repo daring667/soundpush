@@ -8,13 +8,15 @@ import { FIELD_INPUT_CLASSES } from './fieldStyles'
 
 interface TextFieldProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string
+  /** Optional control rendered at the end of the label row (e.g. paste). */
+  labelAction?: ReactNode
   help?: ReactNode
   error?: string
 }
 
 /** `type="password"` fields get an inline reveal toggle (masked by default,
  * never logged) — matches the design's TextField "secret" state. */
-export function TextField({ label, help, error, className, id, required, type, ...rest }: TextFieldProps) {
+export function TextField({ label, labelAction, help, error, className, id, required, type, ...rest }: TextFieldProps) {
   useTranslation()
   const autoId = useId()
   const fieldId = id ?? autoId
@@ -25,18 +27,21 @@ export function TextField({ label, help, error, className, id, required, type, .
 
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={fieldId} className="text-[12.5px] font-semibold text-text-2">
-        {label}
-        {required && (
-          <>
-            {' '}
-            <span className="text-danger" aria-hidden="true">
-              *
-            </span>
-            <span className="sr-only"> {t("(required)")}</span>
-          </>
-        )}
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={fieldId} className="text-[12.5px] font-semibold text-text-2">
+          {label}
+          {required && (
+            <>
+              {' '}
+              <span className="text-danger" aria-hidden="true">
+                *
+              </span>
+              <span className="sr-only"> {t("(required)")}</span>
+            </>
+          )}
+        </label>
+        {labelAction}
+      </div>
       <div className="relative">
         <input
           id={fieldId}

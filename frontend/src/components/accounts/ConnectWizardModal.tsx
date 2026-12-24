@@ -4,8 +4,11 @@ import type { ReactNode } from 'react'
 import { LuCheck, LuChevronDown, LuCircleAlert, LuCircleHelp, LuClipboardPaste, LuExternalLink, LuInfinity } from 'react-icons/lu'
 
 import { api, ApiError, errorMessage } from '@/api'
+import { closeBlankPopup } from '@/lib/connectPopup'
 import { hasHeaderPasteFields, parseHeaderPaste } from '@/lib/headerPaste'
 import { linkify } from '@/lib/linkify'
+import { detectSpotifyGuideBrowser, isHandheldDevice } from '@/lib/spotifyConnect'
+import type { SpotifyGuideBrowser } from '@/lib/spotifyConnect'
 import type { Account, AccountField, AccountState, ConnectionAttempt, ConnectionAttemptState, PollResponse } from '@/types'
 
 import { Button } from '../ui/Button'
@@ -17,8 +20,10 @@ import { TextField } from '../ui/TextField'
 
 interface Props {
   account: Account
-  editName?: boolean
   open: boolean
+  /** Blank tab opened synchronously on the Connect click for redirect flows
+   * (SoundCloud), navigated as soon as the backend returns the authorize URL. */
+  preopenedWindow?: Window | null
   onClose: () => void
   /** Fired after a brief confirmation once the account reaches
    * `state: "connected"`. The parent decides what that means (AccountCard
@@ -66,6 +71,7 @@ function GuideLink({ href, children }: { href: string; children?: ReactNode }) {
 }
 
 interface ConnectGuideContent {
+  title?: string
   intro: string
   steps: ReactNode[]
   note?: string
@@ -80,25 +86,10 @@ function ServerAddressStep({ port }: { port: number }) {
   }} />
 }
 
-// Per-provider "how do I actually get these values" walkthroughs, shown as an
-// open-by-default disclosure above the credential fields. Keep in sync with the
+// Per-provider "how do I actually get these values" walkthroughs, shown as a
+// collapsed disclosure above the credential fields. Keep in sync with the
 // concise per-field `help` hints defined on each connector (services/accounts).
 function connectGuides(): Record<string, ConnectGuideContent> { return {
-  spotify: {
-    intro: t("Use the signed-in session already in Spotify's web player. No developer app or API key is required. The cookie is checked immediately when you connect."),
-    steps: [
-      <><Trans i18nKey={"Open <link1/> and sign in."} components={{ link1: <GuideLink href="https://open.spotify.com">open.spotify.com</GuideLink> }} /></>,
-      <>
-        <Trans i18nKey={"Open browser dev tools (<code1/>) → <strong2>Application</strong2> (Chrome/Edge) or <strong3>Storage</strong3> (Firefox)."} components={{ code1: <Code>F12</Code>, strong2: <strong />, strong3: <strong /> }} />
-      </>,
-      <>
-        <Trans i18nKey={"Open <strong1>Cookies</strong1> → <code2/>, then find <code3/>."} components={{ strong1: <strong />, code2: <Code>https://open.spotify.com</Code>, code3: <Code>sp_dc</Code> }} />
-      </>,
-      <>{t("Copy only that cookie's value and paste it below.")}</>,
-    ],
-    note: t("Treat sp_dc like a password. SoundPush stores it in its private data directory and never stores your Spotify password. Re-paste it if Spotify signs the web session out."),
-    link: { href: 'https://open.spotify.com', label: t("Open Spotify web player") },
-  },
   tidal: {
     intro: t("Import the renewable session already issued to your signed-in TIDAL web player—no developer app is needed."),
     steps: [
@@ -368,7 +359,7 @@ function formatRemaining(seconds: number): string {
   return `${minutes}:${String(rest).padStart(2, '0')}`
 }
 
-export function ConnectWizardModal({ account, editName = false, open, onClose, onConnected, onChanged }: Props) {
+export function ConnectWizardModal({ account, open, preopenedWindow, onClose, onConnected, onChanged }: Props) {
   useTranslation()
   const [values, setValues] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
@@ -380,12 +371,8 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [directResult, setDirectResult] = useState<DirectResult | null>(null)
   const [showSuccess, setShowSuccess] = useState(false)
+  const [fallbackError, setFallbackError] = useState<string | null>(null)
   const [lastfmMode, setLastfmMode] = useState<'api' | 'public'>('api')
-  const [profileLabel, setProfileLabel] = useState(account.label)
-  const [savedName, setSavedName] = useState({ name: account.name, label: account.label })
-  const [nameError, setNameError] = useState<string | null>(null)
-  const [savingName, setSavingName] = useState(false)
-  const label = profileLabel.trim().replace(/\s+/g, ' ')
   const isLastfm = account.provider === 'lastfm'
   const isSoundCloud = account.provider === 'soundcloud'
   const isDirectServer = ['emby', 'plex', 'mopidy', 'lyrion'].includes(account.provider)
@@ -434,16 +421,21 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
     })
     setDirectResult(null)
     setShowSuccess(false)
+    setFallbackError(null)
     setLastfmMode('api')
-    setProfileLabel(account.label)
-    setSavedName({ name: account.name, label: account.label })
-    setNameError(null)
     // account.fields intentionally omitted — this snapshots the stored values on open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, account.id])
 
   // OAuth credentials and ListenBrainz's optional token can be reused on
   // reconnect. Other direct-submit providers require the actual values.
+  // Close the blank tab pre-opened for SoundCloud if the user closes the
+  // wizard before the backend returns the authorize URL.
+  useEffect(() => {
+    if (!open) return
+    return () => closeBlankPopup(preopenedWindow)
+  }, [open, preopenedWindow])
+
   const canKeepBlank = account.auth_kind === 'oauth_redirect' || account.auth_kind === 'oauth_device'
     || account.provider === 'listenbrainz' || account.provider === 'anghami'
 
@@ -676,28 +668,27 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
     setValues((prev) => ({ ...prev, [key]: value }))
   }
 
-  async function saveName() {
-    if (!editName || label === savedName.label) return true
-    if (savingName) return false
-    if (!label) {
-      setNameError(t("Enter a profile name."))
-      return false
+  // Redirect/device handshakes that need no typed input start immediately:
+  // selecting SoundCloud or YouTube Music/Yandex shows the sign-in step
+  // without an extra Connect click. The ref keeps a failed/finished attempt
+  // from auto-restarting until the modal is reopened.
+  const autoStartKind = useMemo<'device' | 'redirect' | null>(() => {
+    if (account.auth_kind === 'oauth_device') {
+      const missingRequired = setupAccount.fields.some(
+        (field) => field.required && !(field.secret && field.configured),
+      )
+      return missingRequired ? null : 'device'
     }
-    setSavingName(true)
-    setNameError(null)
-    try {
-      const updated = await api.renameAccount(account.id, label)
-      setSavedName({ name: updated.name, label: updated.label })
-      setProfileLabel(updated.label)
-      onChanged()
-      return true
-    } catch (err) {
-      setNameError(err instanceof ApiError && err.status === 409 ? t("That profile name is already in use.") : errorMessage(err))
-      return false
-    } finally {
-      setSavingName(false)
+    if (account.provider === 'soundcloud' && account.auth_kind === 'oauth_redirect' && !account.browser_mode) {
+      return 'redirect'
     }
-  }
+    return null
+  }, [account.auth_kind, account.browser_mode, account.provider, setupAccount.fields])
+  const hasPersistedActive = Boolean(account.connection && isActiveAttempt(account.connection))
+  const autoStartPending = Boolean(
+    autoStartKind && !attempt && !error && !directResult && !showSuccess && !hasPersistedActive,
+  )
+  const autoStartedRef = useRef(false)
 
   // oauth_redirect / oauth_device: save app config, then begin the connect
   // handshake to get either an authorize URL or a device code.
@@ -707,7 +698,6 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
     setErrorCode(null)
     setErrorId(null)
     try {
-      if (!await saveName()) return
       if (setupAccount.fields.length > 0) {
         // Don't overwrite a stored secret with a blank the user left in place to keep it.
         const payload = Object.fromEntries(
@@ -719,6 +709,13 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
       }
       const res = await api.connectAccount(account.id)
       if (res.kind === 'redirect') {
+        if (res.url && preopenedWindow && !preopenedWindow.closed) {
+          try {
+            preopenedWindow.location.href = res.url
+          } catch {
+            // Fall back to the visible "Continue to sign in" link below.
+          }
+        }
         setAttempt({
           attempt_id: res.attempt_id ?? `local-redirect-${Date.now()}`,
           profile_id: account.id,
@@ -765,7 +762,6 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
     setErrorCode(null)
     setErrorId(null)
     try {
-      if (!await saveName()) return
       const payload = (isLastfm || canKeepBlank) ? Object.fromEntries(setupAccount.fields
         .filter((f) => !(f.secret && f.configured && !values[f.key]?.trim()))
         .map((f) => [f.key, values[f.key] ?? ''])) : values
@@ -781,6 +777,36 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
       setError(failure.message)
       setErrorCode(failure.code)
       setErrorId(failure.errorId)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // Yandex's fallback path: a validated access token saved through the config
+  // endpoint is enough to connect; otherwise apply client overrides and start a
+  // fresh device flow.
+  async function saveDeviceFallback() {
+    setFallbackError(null)
+    const hasToken = Boolean((values.YANDEX_OAUTH_TOKEN ?? '').trim())
+    if (!hasToken) {
+      void saveAndConnect()
+      return
+    }
+    setSaving(true)
+    setError(null)
+    setErrorCode(null)
+    setErrorId(null)
+    try {
+      const payload = Object.fromEntries(
+        setupAccount.fields
+          .filter((f) => !(f.secret && f.configured && !(values[f.key] ?? '').trim()))
+          .map((f) => [f.key, values[f.key] ?? '']),
+      )
+      await api.saveAccountConfig(account.id, payload)
+      setAttempt(null)
+      setShowSuccess(true)
+    } catch (err) {
+      setFallbackError(connectionErrorText(err).message)
     } finally {
       setSaving(false)
     }
@@ -828,33 +854,35 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
     }
   }
 
+  // Start a no-input handshake once per modal opening. Restored/active
+  // attempts are left alone so reopening resumes rather than replaces them.
+  // Switching a mode inside an already-open wizard (e.g. back from
+  // SoundCloud's no-quota session) does not auto-start on its own.
+  useEffect(() => {
+    if (!open) {
+      autoStartedRef.current = false
+      return
+    }
+    if (autoStartedRef.current) return
+    autoStartedRef.current = true
+    if (!autoStartKind || error || directResult || showSuccess) return
+    if (hasPersistedActive || isActiveAttempt(attempt)) return
+    void saveAndConnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={t("Connect {{accountName}}", { accountName: editName ? savedName.name : account.name })}
+      title={t("Connect {{accountName}}", { accountName: account.name })}
       description={description}
     >
       <div className="flex flex-col gap-5">
         {showSuccess ? (
-          <SuccessStep accountName={editName ? savedName.name : account.name} />
+          <SuccessStep accountName={account.name} />
         ) : (
           <>
-            {editName && (
-              <form className="flex flex-col gap-2" onSubmit={event => { event.preventDefault(); void saveName() }}>
-                <div className="flex items-end gap-2">
-                  <TextField label={t("Profile label")} value={profileLabel} maxLength={80}
-                    disabled={saving || savingName || Boolean(attempt)}
-                    aria-invalid={Boolean(nameError)} aria-describedby={nameError ? 'profile-name-error' : undefined}
-                    onChange={event => { setProfileLabel(event.target.value); setNameError(null) }} />
-                  <Button type="submit" variant="secondary" loading={savingName}
-                    disabled={saving || !label || label === savedName.label || Boolean(attempt)}>
-                    {t("Save")}
-                  </Button>
-                </div>
-                {nameError && <p id="profile-name-error" role="alert" className="text-xs text-danger">{nameError}</p>}
-              </form>
-            )}
             {error && !attempt && (
               <div role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">
                 <p>{error}</p>
@@ -906,9 +934,9 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
               </>
             )}
 
-            {isSoundCloud && !attempt && (
+            {isSoundCloud && (
               <NoQuotaModeSection account={account} onChanged={onChanged}
-                onConnected={() => setShowSuccess(true)} beforeConnect={saveName} />
+                onConnected={() => setShowSuccess(true)} />
             )}
 
             {!isLastfm && !(isSoundCloud && account.browser_mode) && account.auth_kind === 'oauth_redirect' &&
@@ -917,7 +945,7 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
                   error={error} errorCode={errorCode} errorId={errorId}
                   cancelling={cancelling} onCancel={() => void cancelAttempt()}
                   onRetry={retryAttempt} />
-              ) : (
+              ) : autoStartPending ? <AutoStartPanel /> : (
                 <FieldsStep
                   account={account}
                   values={values}
@@ -935,7 +963,7 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
                   error={error} errorCode={errorCode} errorId={errorId}
                   cancelling={cancelling} onCancel={() => void cancelAttempt()}
                   onRetry={retryAttempt} />
-              ) : (
+              ) : autoStartPending ? <AutoStartPanel /> : (
                 <FieldsStep
                   account={account}
                   values={values}
@@ -947,10 +975,36 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
                 />
               ))}
 
-            {account.provider === 'qqmusic' && <NoQuotaModeSection account={account} onChanged={onChanged} beforeConnect={saveName} />}
+            {account.auth_kind === 'oauth_device' && setupAccount.fields.length > 0 && (attempt || autoStartPending) && (
+              <details className="group rounded-control border border-border bg-surface-2/40">
+                <summary className="flex cursor-pointer select-none items-center gap-2 px-3.5 py-2.5 text-sm font-medium text-text-2">
+                  <LuCircleHelp className="size-4 shrink-0 text-text-3" aria-hidden="true" />
+                  {t("Other ways to connect")}
+                  <LuChevronDown
+                    className="ms-auto size-4 shrink-0 text-text-3 transition-transform duration-fast group-open:rotate-180"
+                    aria-hidden="true"
+                  />
+                </summary>
+                <div className="border-t border-border px-3.5 py-3">
+                  <FieldsStep
+                    account={setupAccount}
+                    values={values}
+                    onChange={setFieldValue}
+                    disabled={saving}
+                    loading={saving}
+                    onSubmit={() => void saveDeviceFallback()}
+                    submitLabel={t("Save and continue")}
+                    hideGuide
+                    formError={fallbackError}
+                  />
+                </div>
+              </details>
+            )}
+
+            {account.provider === 'qqmusic' && <NoQuotaModeSection account={account} onChanged={onChanged} />}
             {account.playlist_browser && (
               <PlaylistBrowserSection account={account} session={account.playlist_browser}
-                onChanged={onChanged} onConnected={() => setShowSuccess(true)} beforeConnect={saveName} />
+                onChanged={onChanged} onConnected={() => setShowSuccess(true)} />
             )}
 
             {(account.auth_kind === 'token_paste' || account.auth_kind === 'api_key' || account.auth_kind === 'public_link') && (
@@ -972,8 +1026,8 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
               </>
             )}
 
-            {['ytmusic', 'lastfm'].includes(account.provider) && !attempt &&
-              <NoQuotaModeSection account={account} onChanged={onChanged} beforeConnect={saveName} />}
+            {['ytmusic', 'lastfm'].includes(account.provider) &&
+              <NoQuotaModeSection account={account} onChanged={onChanged} />}
           </>
         )}
       </div>
@@ -981,12 +1035,11 @@ export function ConnectWizardModal({ account, editName = false, open, onClose, o
   )
 }
 
-function PlaylistBrowserSection({ account, session, onChanged, onConnected, beforeConnect }: {
+function PlaylistBrowserSection({ account, session, onChanged, onConnected }: {
   account: Account
   session: NonNullable<Account['playlist_browser']>
   onChanged: () => void
   onConnected: () => void
-  beforeConnect: () => Promise<boolean>
 }) {
   useTranslation()
   const [browserRequest, setBrowserRequest] = useState('')
@@ -999,7 +1052,6 @@ function PlaylistBrowserSection({ account, session, onChanged, onConnected, befo
     setBusy(true)
     setError(null)
     try {
-      if (!disconnect && !await beforeConnect()) return
       const response = disconnect ? await api.disablePlaylistBrowser(account.id)
         : await api.enablePlaylistBrowser(account.id, browserRequest, audiomack ? signingCookie : undefined)
       if (disconnect) onChanged()
@@ -1069,6 +1121,8 @@ function FieldsStep({
   onSubmit,
   submitLabel,
   guideOverride,
+  hideGuide = false,
+  formError = null,
 }: {
   account: Account
   values: Record<string, string>
@@ -1078,10 +1132,15 @@ function FieldsStep({
   onSubmit: () => void
   submitLabel: string
   guideOverride?: ConnectGuideContent
+  hideGuide?: boolean
+  formError?: string | null
 }) {
   useTranslation()
   const anghamiBrowser = account.provider === 'anghami' && account.auth_kind === 'token_paste'
-  const guide = guideOverride ?? (anghamiBrowser ? {
+  const spotifyWeb = account.provider === 'spotify' && account.auth_kind === 'token_paste'
+  const handheld = useMemo(() => isHandheldDevice(), [])
+  const [pasteNotice, setPasteNotice] = useState<{ key: string; message: string } | null>(null)
+  const guide = guideOverride ?? (spotifyWeb ? undefined : anghamiBrowser ? {
     intro: t("Sync playlists through the signed-in Anghami web player."),
     steps: [
       <Trans key="player" i18nKey="Sign in to <player>Anghami</player> and open Your Library."
@@ -1099,6 +1158,20 @@ function FieldsStep({
   } : connectGuides()[account.provider])
   const canKeepBlank = account.auth_kind === 'oauth_redirect' || account.auth_kind === 'oauth_device'
     || account.provider === 'listenbrainz' || anghamiBrowser
+  async function pasteFromClipboard(key: string) {
+    setPasteNotice(null)
+    try {
+      const text = await navigator.clipboard.readText()
+      if (!text.trim()) {
+        setPasteNotice({ key, message: t("Clipboard is empty.") })
+        return
+      }
+      onChange(key, text.trim())
+    } catch {
+      setPasteNotice({ key, message: t("Couldn't read the clipboard. Paste with Ctrl/⌘+V instead.") })
+    }
+  }
+
   return (
     <form
       className="flex flex-col gap-4"
@@ -1107,7 +1180,23 @@ function FieldsStep({
         onSubmit()
       }}
     >
-      {guide && <ConnectGuide content={guide} />}
+      {spotifyWeb && (
+        <>
+          <p className="text-[13px] leading-relaxed text-text-2">
+            {t("Use the signed-in session already in Spotify's web player. No developer app or API key is required. The cookie is checked immediately when you connect.")}
+          </p>
+          {handheld ? <SpotifyMobileNotice /> : (
+            <>
+              <LinkButton href="https://open.spotify.com" target="_blank" rel="noopener noreferrer" className="w-full justify-center sm:w-fit">
+                {t("Open Spotify web player")}
+                <LuExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
+              </LinkButton>
+              <SpotifyGuide />
+            </>
+          )}
+        </>
+      )}
+      {guide && !hideGuide && <ConnectGuide content={guide} />}
       {account.callback_url && (
         <div className="flex flex-col gap-2 rounded-control border border-border-strong bg-inset px-3.5 py-3">
           <p className="text-xs leading-relaxed text-text-2">
@@ -1158,19 +1247,34 @@ function FieldsStep({
           )
         }
         return (
-          <TextField
-            key={field.key}
-            label={t(field.label)}
-            help={field.help ? linkify(t(field.help)) : undefined}
-            type={field.secret ? "password" : "text"}
-            required={required}
-            placeholder={keepable && field.secret ? t("saved — leave blank to keep") : undefined}
-            autoComplete="off"
-            value={values[field.key] ?? ''}
-            onChange={(e) => onChange(field.key, e.target.value)}
-          />
+          <div key={field.key} className="flex flex-col gap-1">
+            <TextField
+              label={t(field.label)}
+              labelAction={spotifyWeb && field.key === 'SPOTIFY_SP_DC' ? (
+                <Button type="button" variant="ghost" size="sm"
+                  icon={<LuClipboardPaste className="size-3.5" aria-hidden="true" />}
+                  onClick={() => void pasteFromClipboard(field.key)}>
+                  {t("Paste from clipboard")}
+                </Button>
+              ) : undefined}
+              help={field.help ? linkify(t(field.help)) : undefined}
+              type={field.secret ? "password" : "text"}
+              required={required}
+              placeholder={keepable && field.secret ? t("saved — leave blank to keep") : undefined}
+              autoComplete="off"
+              value={values[field.key] ?? ''}
+              onChange={(e) => {
+                if (pasteNotice?.key === field.key) setPasteNotice(null)
+                onChange(field.key, e.target.value)
+              }}
+            />
+            {pasteNotice?.key === field.key && (
+              <p role="alert" className="text-xs text-danger">{pasteNotice.message}</p>
+            )}
+          </div>
         )
       })}
+      {formError && <p role="alert" className="text-sm text-danger">{formError}</p>}
       <div className="flex justify-end">
         <Button type="submit" loading={loading} disabled={disabled}>
           {submitLabel}
@@ -1183,10 +1287,10 @@ function FieldsStep({
 function ConnectGuide({ content }: { content: ConnectGuideContent }) {
   useTranslation()
   return (
-    <details open className="group rounded-control border border-border bg-surface-2/40">
+    <details className="group rounded-control border border-border bg-surface-2/40">
       <summary className="flex cursor-pointer select-none items-center gap-2 px-3.5 py-2.5 text-sm font-medium text-text-2">
         <LuCircleHelp className="size-4 shrink-0 text-text-3" aria-hidden="true" />
-        {t("How to get these")}
+        {content.title ?? t("How to get these")}
         <LuChevronDown
           className="ms-auto size-4 shrink-0 text-text-3 transition-transform duration-fast group-open:rotate-180"
           aria-hidden="true"
@@ -1215,6 +1319,98 @@ function ConnectGuide({ content }: { content: ConnectGuideContent }) {
         )}
       </div>
     </details>
+  )
+}
+
+function SpotifyGuide() {
+  useTranslation()
+  const [browser, setBrowser] = useState<SpotifyGuideBrowser>(() => detectSpotifyGuideBrowser())
+  const tabs: { id: SpotifyGuideBrowser; label: string }[] = [
+    { id: 'chromium', label: t("Chrome / Edge") },
+    { id: 'firefox', label: t("Firefox") },
+    { id: 'safari', label: t("Safari") },
+  ]
+  const steps: Record<SpotifyGuideBrowser, ReactNode[]> = {
+    chromium: [
+      <Trans key="chrome-1" i18nKey={"Open <link1/> in your browser and sign in."}
+        components={{ link1: <GuideLink href="https://open.spotify.com">open.spotify.com</GuideLink> }} />,
+      <Trans key="chrome-2" i18nKey={"Press <code1/> (or <code2/> on Mac) and open <strong3>Application</strong3> → <strong4>Cookies</strong4>."}
+        components={{ code1: <Code>F12</Code>, code2: <Code>⌥⌘I</Code>, strong3: <strong />, strong4: <strong /> }} />,
+    ],
+    firefox: [
+      <Trans key="firefox-1" i18nKey={"Open <link1/> in your browser and sign in."}
+        components={{ link1: <GuideLink href="https://open.spotify.com">open.spotify.com</GuideLink> }} />,
+      <Trans key="firefox-2" i18nKey={"Press <code1/> and open <strong2>Storage</strong2> → <strong3>Cookies</strong3>."}
+        components={{ code1: <Code>F12</Code>, strong2: <strong />, strong3: <strong /> }} />,
+    ],
+    safari: [
+      <Trans key="safari-1" i18nKey={"Open <link1/> in your browser and sign in."}
+        components={{ link1: <GuideLink href="https://open.spotify.com">open.spotify.com</GuideLink> }} />,
+      <Trans key="safari-2" i18nKey={"Turn on <strong1>Show features for web developers</strong1> in Safari Settings → Advanced, then press <code2/> and open <strong3>Storage</strong3> → <strong4>Cookies</strong4>."}
+        components={{ strong1: <strong />, code2: <Code>⌥⌘I</Code>, strong3: <strong />, strong4: <strong /> }} />,
+    ],
+  }
+  return (
+    <details className="group rounded-control border border-border bg-surface-2/40">
+      <summary className="flex cursor-pointer select-none items-center gap-2 px-3.5 py-2.5 text-sm font-medium text-text-2">
+        <LuCircleHelp className="size-4 shrink-0 text-text-3" aria-hidden="true" />
+        {t("Where to find sp_dc")}
+        <LuChevronDown
+          className="ms-auto size-4 shrink-0 text-text-3 transition-transform duration-fast group-open:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
+      <div className="flex flex-col gap-3 border-t border-border px-3.5 py-3 text-[13px] leading-relaxed text-text-2">
+        <div role="tablist" aria-label={t("Choose your browser")} className="flex flex-wrap gap-1.5">
+          {tabs.map((tab) => (
+            <Button key={tab.id} type="button" role="tab" size="sm"
+              variant={browser === tab.id ? 'primary' : 'secondary'}
+              aria-selected={browser === tab.id}
+              onClick={() => setBrowser(tab.id)}>
+              {tab.label}
+            </Button>
+          ))}
+        </div>
+        <ol className="flex list-decimal flex-col gap-1.5 ps-5 marker:font-mono marker:text-xs marker:text-text-3">
+          {steps[browser].map((step, i) => (
+            <li key={i} className="ps-1">{step}</li>
+          ))}
+          <li className="ps-1">
+            <Trans i18nKey={"Open <code1/>, find <code2/>, and copy its value."}
+              components={{ code1: <Code>https://open.spotify.com</Code>, code2: <Code>sp_dc</Code> }} />
+          </li>
+        </ol>
+        <p className="text-xs text-text-3">
+          {t("Treat sp_dc like a password. SoundPush stores it in its private data directory and never stores your Spotify password. Re-paste it if Spotify signs the web session out.")}
+        </p>
+      </div>
+    </details>
+  )
+}
+
+function SpotifyMobileNotice() {
+  useTranslation()
+  const [pageUrl] = useState(() => (typeof window === 'undefined' ? '' : window.location.href))
+  return (
+    <div className="rounded-control border border-border bg-surface-2/40 px-3.5 py-3">
+      <p className="text-sm font-semibold text-text">{t("Connect Spotify on a computer")}</p>
+      <p className="mt-1 text-[13px] leading-relaxed text-text-2">
+        {t("Spotify's web-player cookie can only be copied from a computer's browser developer tools. Open SoundPush on your computer to connect Spotify.")}
+      </p>
+      <div className="mt-2.5">
+        <CopyButton value={pageUrl} label={t("Copy page link")} />
+      </div>
+    </div>
+  )
+}
+
+function AutoStartPanel() {
+  useTranslation()
+  return (
+    <p role="status" className="flex items-center justify-center gap-2 rounded-control border border-border bg-surface-2/40 px-3.5 py-4 text-sm text-text-2">
+      <Spinner className="size-4 shrink-0" />
+      {t("Preparing sign-in…")}
+    </p>
   )
 }
 
@@ -1287,11 +1483,10 @@ function HeaderPasteBox({ fields, onFilled }: { fields: AccountField[]; onFilled
 }
 
 /** Browser session setup sits below the provider's OAuth setup. */
-function NoQuotaModeSection({ account, onChanged, onConnected, beforeConnect }: {
+function NoQuotaModeSection({ account, onChanged, onConnected }: {
   account: Account
   onChanged: () => void
   onConnected?: () => void
-  beforeConnect: () => Promise<boolean>
 }) {
   useTranslation()
   const soundcloud = account.provider === 'soundcloud'
@@ -1318,7 +1513,6 @@ function NoQuotaModeSection({ account, onChanged, onConnected, beforeConnect }: 
     setSaving(true)
     setError(null)
     try {
-      if (!await beforeConnect()) return
       const res = await (qqmusic ? api.enableQQMusicBrowserMode(account.id, playlistLink) : soundcloud
         ? api.enableSoundcloudBrowserMode(account.id, headers, pageRequest)
         : lastfm ? api.enableLastfmBrowserMode(account.id, headers) : api.enableYtmusicBrowserMode(account.id, headers))
@@ -1507,6 +1701,15 @@ function ConnectionAttemptPanel({
   const interval = Math.max(1, Number(attempt.interval) || 5)
   const cancelled = attempt.state === 'cancelled'
 
+  async function copyCodeForSignIn() {
+    if (!attempt.user_code) return
+    try {
+      await navigator.clipboard.writeText(attempt.user_code)
+    } catch {
+      // The sign-in page still opens; the code stays visible for manual copy.
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
       {active && (
@@ -1519,7 +1722,14 @@ function ConnectionAttemptPanel({
         </ol>
       )}
 
-      {attempt.kind === 'device' && !terminal && (
+      {attempt.kind === 'device' && !terminal && attempt.state === 'exchanging' && (
+        <p role="status" className="flex items-center justify-center gap-2 rounded-control border border-border bg-surface-2/40 px-3.5 py-4 text-sm text-text-2">
+          <Spinner className="size-4 shrink-0" />
+          {t("Code confirmed. Finishing the connection…")}
+        </p>
+      )}
+
+      {attempt.kind === 'device' && !terminal && attempt.state !== 'exchanging' && (
         <div className="flex flex-col items-center gap-4 text-center">
           <p className="text-sm text-text-2">{t("Scan the QR code with your phone, or open the sign-in page on any device and enter this code:")}</p>
           {qrSrc && (
@@ -1540,8 +1750,10 @@ function ConnectionAttemptPanel({
             {attempt.user_code && <CopyButton value={attempt.user_code} label={t("Copy code")} />}
           </div>
           {attempt.verification_url && (
-            <LinkButton href={attempt.verification_url} target="_blank" rel="noopener noreferrer" className="w-full max-w-xs justify-center">
-              {t("Open the sign-in page")}
+            <LinkButton href={attempt.verification_url} target="_blank" rel="noopener noreferrer"
+              className="w-full max-w-xs justify-center"
+              onClick={() => void copyCodeForSignIn()}>
+              {t("Open and copy code")}
             </LinkButton>
           )}
           <p className="flex flex-wrap items-center justify-center gap-1.5 text-xs text-text-3" role="status">

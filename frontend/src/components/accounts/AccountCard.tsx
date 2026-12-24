@@ -5,6 +5,7 @@ import { LuTrash2 } from 'react-icons/lu'
 import { api, ApiError, errorMessage } from '@/api'
 import { capabilitiesOf } from '@/lib/accountCapabilities'
 import { cn } from '@/lib/cn'
+import { preopenSoundCloudWindow } from '@/lib/connectPopup'
 import { serviceLogoId, tagDot, tagText } from '@/lib/constants'
 import type { Account, AuthKind } from '@/types'
 
@@ -39,10 +40,10 @@ const SERVICE_BLURBS: Record<string, string> = {
 }
 
 const AUTH_KIND_LABELS: Record<AuthKind, string> = {
-  oauth_redirect: 'OAUTH',
-  get oauth_device() { return t("DEVICE CODE") },
-  get token_paste() { return t("TOKEN PASTE") },
-  get api_key() { return t("API KEY") },
+  get oauth_redirect() { return t("Quick sign-in") },
+  get oauth_device() { return t("Code from phone") },
+  get token_paste() { return t("Browser session") },
+  get api_key() { return t("API key") },
   get public_link() { return t("Public playlist link") },
 }
 
@@ -64,6 +65,7 @@ export function AccountCard({ account, updating, onChanged }: {
 }) {
   useTranslation()
   const [wizardOpen, setWizardOpen] = useState(false)
+  const [wizardPopup, setWizardPopup] = useState<Window | null>(null)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const [confirmingRemove, setConfirmingRemove] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
@@ -73,6 +75,7 @@ export function AccountCard({ account, updating, onChanged }: {
   const [error, setError] = useState<string | null>(null)
 
   const isConnected = account.state === 'connected' || account.state === 'expired'
+  const needsReconnect = account.state === 'expired' || Boolean(account.needs_reauth)
   const activeConnection = account.connection && ['pending', 'awaiting_user', 'exchanging'].includes(account.connection.state)
     ? account.connection : null
   const capabilities = capabilitiesOf(account)
@@ -120,6 +123,16 @@ export function AccountCard({ account, updating, onChanged }: {
     } finally {
       setSavingLabel(false)
     }
+  }
+
+  function openWizard() {
+    if (!activeConnection) setWizardPopup(preopenSoundCloudWindow(account.provider))
+    setWizardOpen(true)
+  }
+
+  function closeWizard() {
+    setWizardOpen(false)
+    setWizardPopup(null)
   }
 
   return (
@@ -170,7 +183,7 @@ export function AccountCard({ account, updating, onChanged }: {
               {activeConnection.user_code}
             </code>
           )}
-          <Button size="sm" variant="secondary" className="ms-auto" disabled={updating} onClick={() => setWizardOpen(true)}>
+          <Button size="sm" variant="secondary" className="ms-auto" disabled={updating} onClick={openWizard}>
             {t("Resume")}
           </Button>
         </div>
@@ -216,8 +229,8 @@ export function AccountCard({ account, updating, onChanged }: {
       {error && !confirmingRemove && <p role="alert" className="text-xs text-danger">{error}</p>}
 
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border pt-3">
-        <Button variant={isConnected ? "secondary" : "primary"} size="sm" disabled={updating} onClick={() => setWizardOpen(true)}>
-          {isConnected ? t("Reconnect") : t("Connect")}
+        <Button variant={isConnected ? "secondary" : "primary"} size="sm" disabled={updating} onClick={openWizard}>
+          {needsReconnect || isConnected ? t("Reconnect") : t("Connect")}
         </Button>
         {isConnected && (
           <Button variant="ghost" size="sm" onClick={() => setConfirmingDisconnect(true)}>
@@ -237,11 +250,11 @@ export function AccountCard({ account, updating, onChanged }: {
 
       <ConnectWizardModal
         account={account}
-        editName
         open={wizardOpen}
-        onClose={() => setWizardOpen(false)}
+        preopenedWindow={wizardPopup}
+        onClose={closeWizard}
         onConnected={() => {
-          setWizardOpen(false)
+          closeWizard()
           onChanged()
         }}
         onChanged={onChanged}
