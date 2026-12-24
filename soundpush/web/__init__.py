@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ..services.account_profiles import AccountProfileStore
 from ..services.events import EventBus
+from ..services.features import FeatureFlags
 from ..services.folders import FolderBrowser
 from ..services.imports import ImportService
 from ..services.playlist_backups import PlaylistBackupService, PlaylistBackupStore
@@ -63,13 +64,16 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
         multiuser = os.getenv("SOUNDPUSH_MULTIUSER", "").strip().lower() in {"1", "true", "yes", "on"}
     settings = settings or SettingsStore()
     settings.restrict_to(settings_router.MANAGED_KEYS)
+    features = FeatureFlags.from_env()
 
     if multiuser:
         observability = ObservabilityService(settings.data_dir)
         alerts = AlertService(observability, settings.data_dir)
         user_store = UserStore(settings.data_dir)
         user_auth = UserAuth(user_store)
-        workspaces = WorkspaceManager(settings.data_dir, user_store, observability=observability)
+        workspaces = WorkspaceManager(
+            settings.data_dir, user_store, observability=observability, features=features,
+        )
 
         async def prune_observability():
             while True:
@@ -98,8 +102,10 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
             settings=settings,
             profile_auth=user_auth,
             workspace_manager=workspaces,
+            features=features,
         )
         app.state.multiuser = True
+        app.state.features = features
         app.state.observability = observability
         app.state.alerts = alerts
         app.state.root_settings = settings
@@ -176,11 +182,12 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
     activity_history = ActivityHistory(settings.data_dir, retention=lambda: settings.get(RETENTION_KEY))
     sync_service = sync_service or SyncService(
         settings, bus, syncs, profiles=account_profiles, folders=folder_browser, history=activity_history,
-        observability=observability,
+        observability=observability, features=features,
     )
     links = links or LinkStore(dir=Path(settings.env_path).parent, profiles=account_profiles)
     transfers = transfers or TransferService(
         settings, bus, sync_service, profiles=account_profiles, observability=observability,
+        features=features,
     )
     resolve_cache = resolve_cache or ResolveCacheStore(
         settings, sync_service, profiles=account_profiles
@@ -192,6 +199,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
         PlaylistBackupStore(settings.data_dir, profiles=account_profiles, folders=folder_browser),
         profiles=account_profiles,
         observability=observability,
+        features=features,
     )
     imports = imports or ImportService(
         bus=bus,
@@ -199,6 +207,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
         sync=sync_service,
         profiles=account_profiles,
         observability=observability,
+        features=features,
     )
 
     async def prune_history():
@@ -243,8 +252,11 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
     app = FastAPI(title="SoundPush", lifespan=lifespan)
     app.add_middleware(AuditMutations, history=activity_history)
     app.add_middleware(RequestContext, observability=observability)
-    app.add_middleware(RequestSecurity, settings=settings, profile_auth=profile_auth)
+    app.add_middleware(
+        RequestSecurity, settings=settings, profile_auth=profile_auth, features=features,
+    )
     app.state.multiuser = False
+    app.state.features = features
     app.state.observability = observability
     app.state.alerts = alerts
     app.state.connection_attempts = ConnectionAttempts(settings.data_dir)

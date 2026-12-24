@@ -61,8 +61,8 @@ docs/
   providers/yandex-music.md       Проверенные факты об API Яндекса
   adding-a-provider.md, i18n/, plans/, design/, releases.md, ...
 .github/
-  workflows/ci.yml                test + frontend (lint/i18n/unit/build/e2e) + release на push в main
-  workflows/docker-publish.yml    сборка/публикация образа в GHCR
+  workflows/ci.yml                test + frontend (lint/i18n/unit/build/e2e) + release; push в main и dev, PR
+  workflows/docker-publish.yml    сборка/публикация образа в GHCR: main → latest/semver, dev → dev
   workflows/pages.yml             публикация site/ (минимальный редирект на основной сайт) на GitHub Pages
   release_notes.py                версия/теги/заметки релиза по first-parent истории main
   release-notes/*.md              курируемые фрагменты заметок (подхватываются при добавлении в коммит)
@@ -317,7 +317,7 @@ pnpm -C frontend exec playwright install chromium
 
 ## CI, релизы и публикация
 
-- `ci.yml`: на push в `main` и PR — `test` (uv + pytest), `frontend` (issue-triage test, lint,
+- `ci.yml`: на push в `main`/`dev` и PR — `test` (uv + pytest), `frontend` (issue-triage test, lint,
   i18n:check, test:unit, build, Playwright e2e) и `release` (только push в `main` в
   `daring667/soundpush`, после успешных `test` и `frontend`). Concurrency отменяет старые прогоны.
 - `release`-job:
@@ -334,7 +334,16 @@ pnpm -C frontend exec playwright install chromium
   - Архив `git archive`, provenance через `actions/attest`, `publish-release.sh` создаёт
     GitHub Release с тегом `vX.Y.Z`, ассетами `.tar.gz` и `.sigstore.json`. Не переписывать
     опубликованный тег. Изменения только в `.github/`/tests релиз не публикуют.
-- `docker-publish.yml` публикует образ в `ghcr.io/daring667/soundpush` (latest, semver, sha).
+- `docker-publish.yml` публикует образ в `ghcr.io/daring667/soundpush`: из `main`/тегов —
+  `latest`, `semver`, `sha`; из ветки `dev` — отдельный тег `dev` (+`sha`), который никогда не
+  перезаписывает Production-теги.
+- Разделение на Development/Production (ветка `dev`, dev-образ, feature flags, Tailscale-узлы,
+  ручной Production-деплой) — план `../PLAN_DEV_PROD.md`. Production обновляется только вручную
+  на выбранный ref/дайджест (`scripts/deploy-production.sh`, таймер `soundpush-deploy.timer`
+  отключён); Development собирается из `dev` (`scripts/deploy-development.sh`) в отдельный
+  контейнер/сервис. Отключаемые функции задаются `SOUNDPUSH_DISABLED_FEATURES`
+  (`library`, `playlists`, `sync`, `transfers`, `imports`, `playlist_backups`, `mappings`), а
+  `SOUNDPUSH_ENVIRONMENT=development` включает плашку «DEV — test version».
 - `pages.yml` публикует `site/` на `https://daring667.github.io/soundpush/` — это минимальный
   клиентский редирект (`meta refresh` + `location.replace`) на основной сайт
   `https://homeserver.tail4f778c.ts.net:8443/` (`index.html`, `404.html`, `noindex`). GitHub Pages

@@ -1,4 +1,5 @@
 import { t } from '@/i18n'
+import type { FeatureName } from '@/types'
 
 import { featureGuide, type FeatureGuideId } from './guides'
 
@@ -8,6 +9,7 @@ export interface TourStep {
   body: string
   to?: string
   linkLabel?: string
+  feature?: FeatureName
 }
 
 const target = (name: string) => `[data-tour="${name}"]`

@@ -188,12 +188,14 @@ async def session(request: Request, response: Response):
     auth: UserAuth = request.app.state.user_auth
     user = auth.current_user(request)
     response.headers["Cache-Control"] = "no-store"
+    features = getattr(request.app.state, "features", None)
     return {
         "enabled": True,
         "authenticated": user is not None,
         "multiuser": True,
         "user": user,
         "providers": list(SUPPORTED_PROVIDERS),
+        **(features.session_payload() if features is not None else {}),
     }
 
 

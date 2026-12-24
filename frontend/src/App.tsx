@@ -2,6 +2,7 @@ import { t, useTranslation } from '@/i18n'
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 
 import { ProfileShell } from './components/layout/ProfileShell'
+import { RequireFeature } from './components/layout/RequireFeature'
 import { BUTTON_BASE_CLASSES, BUTTON_SIZE_CLASSES, BUTTON_VARIANT_CLASSES } from './components/ui/buttonStyles'
 import Accounts from './pages/Accounts'
 import ActivityHistory from './pages/ActivityHistory'
@@ -22,16 +23,16 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Dashboard />} />
         <Route path="/accounts" element={<Accounts />} />
-        <Route path="/playlists" element={<Playlists />} />
-        <Route path="/library" element={<Library />} />
-        <Route path="/sync" element={<Sync />} />
-        <Route path="/transfers" element={<Transfers />} />
+        <Route path="/playlists" element={<RequireFeature feature="playlists"><Playlists /></RequireFeature>} />
+        <Route path="/library" element={<RequireFeature feature="library"><Library /></RequireFeature>} />
+        <Route path="/sync" element={<RequireFeature feature="sync"><Sync /></RequireFeature>} />
+        <Route path="/transfers" element={<RequireFeature feature="transfers"><Transfers /></RequireFeature>} />
         <Route path="/activity" element={<ActivityHistory />} />
         <Route path="/activity/audit" element={<ActivityHistory />} />
-        <Route path="/playlists/create/*" element={<PlaylistCreation />} />
+        <Route path="/playlists/create/*" element={<RequireFeature feature="imports"><PlaylistCreation /></RequireFeature>} />
         <Route path="/imports" element={<Navigate to="/playlists/create/history" replace />} />
         <Route path="/create-playlist" element={<LegacyCreationRedirect />} />
-        <Route path="/mappings" element={<ResolveMappings />} />
+        <Route path="/mappings" element={<RequireFeature feature="mappings"><ResolveMappings /></RequireFeature>} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/admin" element={<Admin />} />
         <Route path="/admin/users/:userId" element={<Admin />} />

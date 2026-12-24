@@ -30,6 +30,7 @@ from ..engine.targets import (
 )
 from ..engine.targets.base import TargetAuthError, TargetTransientError, _normalize
 from . import limits
+from .features import FeatureFlags
 from .import_matching import ImportMatcher
 from .import_musicbrainz import MusicBrainzImportLookup
 from .import_models import (
@@ -142,6 +143,7 @@ class ImportService:
         observability=None,
         user_id=None,
         user_login=None,
+        features=None,
     ):
         # `archive` in the Phase-1 sketch is the engine.archive module (conn helpers).
         self.archive = archive_module
@@ -150,6 +152,7 @@ class ImportService:
         self._sync = sync
         self._profiles = profiles
         self._observability = observability
+        self._features = features or FeatureFlags()
         self._user_id = user_id
         self._user_login = user_login
         self._controls: dict[str, str] = {}
@@ -172,6 +175,10 @@ class ImportService:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     # ------------------------------------------------------------------ wiring
+
+    def _require_feature(self):
+        if not self._features.enabled("imports"):
+            raise ImportServiceError("This feature is temporarily unavailable.")
 
     def _require_settings(self):
         if self._settings is None:
@@ -459,6 +466,7 @@ class ImportService:
 
     async def create_text_import(self, request: CreateTextImportRequest) -> ImportJob:
         """Parse pasted text and create an import job."""
+        self._require_feature()
         self._check_storage_quota(len(str(request.text or "").encode("utf-8")))
         try:
             result = await asyncio.to_thread(parse_text, request.text)
@@ -482,6 +490,7 @@ class ImportService:
         request: CreateFileImportRequest | dict,
     ) -> ImportJob:
         """Parse an uploaded file and create an import job."""
+        self._require_feature()
         if isinstance(request, dict):
             request = CreateFileImportRequest(**request)
         self._check_storage_quota(len(file_content or b""))
@@ -507,6 +516,7 @@ class ImportService:
         URL imports already have structured metadata from the source provider, so
         matching starts immediately after the job is persisted.
         """
+        self._require_feature()
         self._check_storage_quota()
         source_account = self._account(request.source_account)
         destination_account = self._account(request.destination_account)
@@ -644,6 +654,7 @@ class ImportService:
         public: bool = False,
     ) -> ImportJob:
         """Export saved personal-library tracks into a playlist import job and start matching."""
+        self._require_feature()
         if not items:
             raise ImportServiceError("No tracks selected to export.")
         if len(items) > MAX_TRACKS_PER_IMPORT:
@@ -1072,6 +1083,7 @@ class ImportService:
             await asyncio.wait([worker])
 
     async def start_matching(self, job_id: str) -> ImportJob:
+        self._require_feature()
         await self._wait_for_paused_worker(job_id)
         await self._wait_for_creation_start(job_id)
         row = self._with_conn(lambda conn: self.archive.get_import_job(conn, job_id))
@@ -1185,6 +1197,7 @@ class ImportService:
 
     async def create_playlist(self, job_id: str) -> ImportJob:
         """Claim the import and schedule its worker even if the requester disconnects."""
+        self._require_feature()
         await self._wait_for_paused_worker(job_id)
         if job_id in self._creation_starts:
             raise ImportServiceError("import job is already creating")
@@ -1230,6 +1243,7 @@ class ImportService:
         return self._job_from_row(updated)
 
     async def resume(self, job_id: str) -> ImportJob:
+        self._require_feature()
         await self._wait_for_creation_start(job_id)
         row = self._with_conn(lambda conn: self.archive.get_import_job(conn, job_id))
         if row is None:
@@ -1316,6 +1330,18 @@ class ImportService:
         return self._controls.get(job_id, "run")
 
     async def _match_job(self, job_id: str):
+        if not self._features.enabled("imports"):
+            row = self._with_conn(lambda conn: self.archive.get_import_job(conn, job_id))
+            if row is not None:
+                options = self._options_dict(row)
+                options["resume_phase"] = "match"
+                self._set_status(
+                    job_id, ImportStatus.paused,
+                    options_json=json.dumps(options, ensure_ascii=False),
+                )
+            self._tasks.pop(job_id, None)
+            self._controls.pop(job_id, None)
+            return
         try:
             if self._sync is None:
                 await asyncio.to_thread(self._match_job_sync, job_id)
@@ -1541,6 +1567,18 @@ class ImportService:
         self._emit("note", f"import matching ready: {job_id}", data={"job_id": job_id})
 
     async def _create_job(self, job_id: str):
+        if not self._features.enabled("imports"):
+            row = self._with_conn(lambda conn: self.archive.get_import_job(conn, job_id))
+            if row is not None:
+                options = self._options_dict(row)
+                options["resume_phase"] = "create"
+                self._set_status(
+                    job_id, ImportStatus.paused,
+                    options_json=json.dumps(options, ensure_ascii=False),
+                )
+            self._tasks.pop(job_id, None)
+            self._controls.pop(job_id, None)
+            return
         try:
             if self._sync is None:
                 await asyncio.to_thread(self._create_job_sync, job_id)

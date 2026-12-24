@@ -13,6 +13,7 @@ import { ServiceLogo } from '@/components/ui/ServiceLogo'
 import type { ServiceId } from '@/components/ui/ServiceLogo'
 import { LoadingStatus, Skeleton } from '@/components/ui/Skeleton'
 import { useAccounts } from '@/hooks/useAccounts'
+import { useFeature } from '@/hooks/useAppEnvironment'
 import { useOwnerSignIn } from '@/hooks/useOwnerSignIn'
 import { useSyncStatus } from '@/hooks/useSyncStatus'
 import { isListedAccount, needsSoundCloudVerification } from '@/lib/accountCapabilities'
@@ -43,7 +44,8 @@ export default function Accounts() {
   const providers = multiuser ? MULTIUSER_PROVIDERS : ALL_PROVIDERS
   const providerIds = new Set<string>(providers.map(([id]) => id))
   const { accounts, loading, error, refresh } = useAccounts()
-  const { status } = useSyncStatus()
+  const syncEnabled = useFeature('sync')
+  const { status } = useSyncStatus(syncEnabled)
   const [adding, setAdding] = useState(false)
   const [setup, setSetup] = useState<Account | null>(null)
   const [addError, setAddError] = useState<string | null>(null)

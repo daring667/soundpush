@@ -1,4 +1,5 @@
 import { t } from '@/i18n'
+import type { FeatureName } from '@/types'
 
 export type FeatureGuideId = 'dashboard' | 'accounts' | 'playlists' | 'sync' | 'transfers' | 'create' | 'history' | 'mappings' | 'settings' | 'backups' | 'downloads'
 
@@ -7,7 +8,7 @@ interface Guide {
   title?: string
   intro?: string
   choices?: boolean
-  steps: Array<{ title: string; body: string; to?: string }>
+  steps: Array<{ title: string; body: string; to?: string; feature?: FeatureName }>
   note?: string
 }
 
@@ -23,9 +24,9 @@ export function featureGuide(page: FeatureGuideId): Guide {
         feature: t('Dashboard'), choices: true,
         steps: [
           accounts,
-          { title: t('Transfers'), to: '/transfers', body: t('Copy a playlist once, including between two accounts on the same service.') },
-          { title: t('Sync'), to: '/sync', body: t('Keep playlists or liked tracks updated automatically on a schedule.') },
-          { title: t('Create Playlist'), to: '/playlists/create', body: t('Build a playlist from text, a file, or a playlist link') },
+          { title: t('Transfers'), to: '/transfers', feature: 'transfers', body: t('Copy a playlist once, including between two accounts on the same service.') },
+          { title: t('Sync'), to: '/sync', feature: 'sync', body: t('Keep playlists or liked tracks updated automatically on a schedule.') },
+          { title: t('Create Playlist'), to: '/playlists/create', feature: 'imports', body: t('Build a playlist from text, a file, or a playlist link') },
         ],
       }
     case 'accounts':
@@ -34,7 +35,7 @@ export function featureGuide(page: FeatureGuideId): Guide {
         steps: [
           { title: t('Choose a service'), body: t('Select a service to open its connection setup.') },
           { title: t('Profile label'), body: t('For two accounts on one service, add a profile for each and label them so you can tell them apart.') },
-          { title: t('Playlists'), to: '/playlists', body: t('Once an account says Connected, browse its playlists or start a transfer.') },
+          { title: t('Playlists'), to: '/playlists', feature: 'playlists', body: t('Once an account says Connected, browse its playlists or start a transfer.') },
         ],
       }
     case 'playlists':
@@ -43,7 +44,7 @@ export function featureGuide(page: FeatureGuideId): Guide {
         steps: [
           accounts,
           { title: t('Browse'), body: t('Open a playlist to inspect its tracks, edit supported details, or export a copy.') },
-          { title: t('Pairings'), body: t('Pair differently named playlists for a sync. A pairing alone does not start copying.') },
+          { title: t('Pairings'), feature: 'sync', body: t('Pair differently named playlists for a sync. A pairing alone does not start copying.') },
         ],
         note: t('Use Transfers for a one-time copy, Sync for recurring updates, or Create Playlist to import a song list.'),
       }
@@ -82,7 +83,7 @@ export function featureGuide(page: FeatureGuideId): Guide {
         steps: [
           { title: t('Import history'), body: t('Find previous imports here. Each row shows the destination, track count, and current status.') },
           { title: t('Resume'), body: t('Use Resume to reopen a ready, paused, or failed import and continue reviewing or creating it.') },
-          { title: t('Playlists'), to: '/playlists', body: t('Open the destination in Playlists to check the result. Deleting import history does not delete the playlist.') },
+          { title: t('Playlists'), to: '/playlists', feature: 'playlists', body: t('Open the destination in Playlists to check the result. Deleting import history does not delete the playlist.') },
         ],
       }
     case 'mappings':
@@ -119,7 +120,7 @@ export function featureGuide(page: FeatureGuideId): Guide {
         feature: t('Downloads & Jellyfin'),
         steps: [
           { title: t('Download folder'), body: t('Choose a folder and audio format below, then save your changes.') },
-          { title: t('Sync'), to: '/sync', body: t('Enable downloads in the sync you want to mirror. Downloads follow that sync’s schedule.') },
+          { title: t('Sync'), to: '/sync', feature: 'sync', body: t('Enable downloads in the sync you want to mirror. Downloads follow that sync’s schedule.') },
           { title: 'Jellyfin', body: t('Point your Jellyfin music library at the same folder to browse the saved audio.') },
         ],
         note: t('Downloads require spotDL on the machine running SoundPush. Playlist backups save track details separately from audio.'),

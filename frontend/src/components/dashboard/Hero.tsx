@@ -11,6 +11,8 @@ interface HeroProps {
   /** Settings.DISPLAY_NAME — optional, user-set. Omitted from the greeting
    * entirely (not "Good evening, ") when blank. */
   displayName?: string
+  /** False when the sync feature is temporarily disabled. */
+  showSyncStatus?: boolean
 }
 
 function timeOfDayGreeting(): string {
@@ -78,7 +80,7 @@ function lastRunText(status: SyncStatus | null): string {
  * a time-of-day greeting. Running state swaps to a compact live indicator —
  * there's no per-track progress signal in the API, so unlike the mockup this
  * never claims a fake "N of M checked" percentage. */
-export function Hero({ accounts, status, displayName }: HeroProps) {
+export function Hero({ accounts, status, displayName, showSyncStatus = true }: HeroProps) {
   useTranslation()
   if (status?.running) {
     const previewing = status.mode === 'preview'
@@ -122,13 +124,15 @@ export function Hero({ accounts, status, displayName }: HeroProps) {
       <h1 className="max-w-[16ch] text-[32px] font-extrabold leading-[1.05] tracking-tight text-text sm:text-[40px]">{headline}</h1>
       <p className="max-w-[52ch] text-[15px] leading-relaxed text-text-2">{detail}</p>
       <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[13px] text-text-3">
-        <span className="inline-flex items-center gap-1.5">
-          <LuClock className="size-[15px] shrink-0" aria-hidden="true" />
-          {lastRunText(status)}
-        </span>
+        {showSyncStatus && (
+          <span className="inline-flex items-center gap-1.5">
+            <LuClock className="size-[15px] shrink-0" aria-hidden="true" />
+            {lastRunText(status)}
+          </span>
+        )}
         {accounts && accounts.length > 0 && (
           <>
-            <span className="size-1 shrink-0 rounded-full bg-border-strong" aria-hidden="true" />
+            {showSyncStatus && <span className="size-1 shrink-0 rounded-full bg-border-strong" aria-hidden="true" />}
             <span className={cn('inline-flex items-center gap-1.5', allUp && 'text-success')}>
               <LuCircleCheck className="size-[15px] shrink-0" aria-hidden="true" />
               {t("{{connectedCount, number}} of {{accountsLength, number}} up to date", { connectedCount: connectedCount, accountsLength: accounts.length })}

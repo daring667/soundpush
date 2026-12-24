@@ -32,6 +32,7 @@ from ..engine.targets.base import (
     _split_add_results,
 )
 from . import limits
+from .features import FeatureFlags
 from .playlists import playlist_image
 from .transfer_history import TransferHistory, utc_now
 from .playlist_links import (
@@ -382,12 +383,13 @@ class TransferService:
     retain durable audit snapshots alongside their live worker state."""
 
     def __init__(self, settings, bus, sync, profiles=None, *, observability=None,
-                 user_id=None, user_login=None):
+                 user_id=None, user_login=None, features=None):
         self._settings = settings
         self._bus = bus
         self._sync = sync
         self._profiles = profiles
         self._observability = observability
+        self._features = features or FeatureFlags()
         self._user_id = user_id
         self._user_login = user_login
         self._jobs = {}
@@ -500,6 +502,8 @@ class TransferService:
         and an id, and only the id reaches that provider's own configured client.
         So this can only read a playlist from a service the user has connected.
         """
+        if not self._features.enabled("transfers"):
+            raise TransferPreviewError("This feature is temporarily unavailable.")
         try:
             parsed = parse_playlist_link(url)
         except PlaylistLinkError as exc:
@@ -565,6 +569,8 @@ class TransferService:
         destination; a None description copies the source's. Returns the job
         dict (with id). Legacy source_provider/dest_provider keys select the
         corresponding compatibility profiles."""
+        if not self._features.enabled("transfers"):
+            raise TransferLimitError("This feature is temporarily unavailable.")
         source_account = spec.get("source_account") or spec.get("source_provider")
         dest_account = spec.get("dest_account") or spec.get("dest_provider")
         if self._profiles is not None:
@@ -667,6 +673,8 @@ class TransferService:
     def resume(self, job_id):
         """Re-run a paused transfer from its stored spec; dedup skips what's
         already on the destination, so it continues where it left off."""
+        if not self._features.enabled("transfers"):
+            return False
         self._prune_jobs()
         job = self._jobs.get(job_id)
         if not job or job["status"] != "paused":
@@ -680,6 +688,8 @@ class TransferService:
 
     def apply_resolved(self, job_id):
         """Apply saved matches to this copy's existing destination playlist."""
+        if not self._features.enabled("transfers"):
+            return False
         self._prune_jobs()
         with self._jobs_lock:
             job = self._jobs.get(job_id)
@@ -803,6 +813,10 @@ class TransferService:
         await self._execute(job, spec, self._run_impl)
 
     async def _execute(self, job, spec, worker):
+        if not self._features.enabled("transfers"):
+            job.update(status="paused", phase="paused", _control="pause")
+            self._record(job, kind="feature_disabled")
+            return
         if job.get("_control") == "stop":
             job["status"] = "stopped"
             self._record(job)

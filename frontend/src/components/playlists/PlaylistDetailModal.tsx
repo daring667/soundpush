@@ -17,6 +17,7 @@ import {
 } from 'react-icons/lu'
 
 import { api, ApiError, errorMessage } from '@/api'
+import { useFeature } from '@/hooks/useAppEnvironment'
 import { useOwnerSignIn } from '@/hooks/useOwnerSignIn'
 import { usePlaylistDetail } from '@/hooks/usePlaylistDetail'
 import { cn } from '@/lib/cn'
@@ -88,6 +89,7 @@ interface PlaylistDetailModalProps {
 export function PlaylistDetailModal({ account, playlist, onClose, onChanged }: PlaylistDetailModalProps) {
   useTranslation()
   const { multiuser } = useOwnerSignIn()
+  const libraryEnabled = useFeature('library')
   const provider = account?.id ?? null
   const playlistId = playlist?.id ?? null
   const { detail, loading, refreshing, loadingMore, error, refresh } = usePlaylistDetail(
@@ -415,7 +417,7 @@ export function PlaylistDetailModal({ account, playlist, onClose, onChanged }: P
             >
               {t("Refresh")}
             </Button>
-            {multiuser ? (
+            {multiuser && libraryEnabled ? (
               <Button
                 variant="secondary"
                 size="sm"

@@ -25,6 +25,7 @@ from ..engine import logs
 from ..engine.config import DEFAULT_INTERVAL, parse_args, parse_interval
 from ..engine.runner import SongArchiveAccessError, run_pass
 from .activity_history import SyncLog
+from .features import FeatureFlags
 from .syncs import SyncStore
 from .folders import download_directory
 from ..diagnostics import redact_data, redact_text
@@ -57,7 +58,7 @@ def next_boundary_delay(now, interval):
 class SyncService:
     def __init__(self, settings, bus, syncs=None, profiles=None, folders=None, *, history=None,
                  engine_lock=None, engine_scope=None, observability=None, user_id=None,
-                 user_login=None):
+                 user_login=None, features=None):
         self._settings = settings
         self._bus = bus
         self._syncs = syncs or SyncStore()
@@ -65,6 +66,7 @@ class SyncService:
         self._folders = folders
         self._history = history
         self._observability = observability
+        self._features = features or FeatureFlags()
         self._user_id = user_id
         self._user_login = user_login
         self._running_job = None       # id of the job currently holding the lock, or None
@@ -145,6 +147,8 @@ class SyncService:
         """Run one job's pass, serialized on the shared lock. A duplicate trigger
         of a job already running-or-queued is coalesced; a DIFFERENT job queues
         behind the lock rather than overlapping (safe for the engine's caches)."""
+        if not self._features.enabled("sync"):
+            return
         job = self._syncs.get(job_id)
         if job is None:
             return
@@ -283,6 +287,8 @@ class SyncService:
 
     async def run_all(self, execute=False):
         """Run every enabled job once, sequentially — the Dashboard's 'Sync now'."""
+        if not self._features.enabled("sync"):
+            return
         for job in self._syncs.list():
             if job.enabled:
                 await self.run_job(job.id, execute=execute)
@@ -337,7 +343,7 @@ class SyncService:
     def resume(self, job_id):
         """Re-run a paused job. reconcile is idempotent, so already-applied changes
         are skipped and the pass picks up the remaining work. False if not paused."""
-        if self._interrupted.get(job_id) != "paused":
+        if not self._features.enabled("sync") or self._interrupted.get(job_id) != "paused":
             return False
         asyncio.create_task(self.run_job(job_id, execute=True))
         return True
@@ -353,7 +359,11 @@ class SyncService:
     async def reconcile(self):
         """Bring the running per-job schedulers in line with the store + master
         switch. Call after boot and after any job CRUD or master-switch toggle."""
-        want = {j.id for j in self._syncs.list() if j.enabled} if (self._master_on() and not self._stopping) else set()
+        want = (
+            {j.id for j in self._syncs.list() if j.enabled}
+            if (self._features.enabled("sync") and self._master_on() and not self._stopping)
+            else set()
+        )
         for jid in list(self._schedulers):
             if jid not in want:
                 self._schedulers.pop(jid).cancel()
@@ -386,7 +396,7 @@ class SyncService:
                 delay = next_boundary_delay(time.time(), interval)
                 self._next_run[job_id] = time.time() + delay
                 await asyncio.sleep(delay)
-                if not self._stopping:
+                if not self._stopping and self._features.enabled("sync"):
                     await self.run_job(job_id, execute=True)
         except asyncio.CancelledError:
             pass

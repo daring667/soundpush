@@ -21,11 +21,12 @@ function isPlaylistLinkArray(value: unknown): value is PlaylistLink[] {
 }
 
 /** GET /api/links — the saved cross-service playlist pairings. */
-export function useLinks() {
+export function useLinks(enabled = true) {
   const { data: links, loading, refreshing, error, refresh } = usePersistedResource(
     'links',
     api.getLinks,
     isPlaylistLinkArray,
+    { enabled },
   )
 
   return { links, loading, refreshing, error, refresh }

@@ -23,26 +23,29 @@ import {
 import type { IconType } from 'react-icons'
 
 import soundpushMark from '@/assets/brand/soundpush-mark.png'
+import { useAppEnvironment } from '@/hooks/useAppEnvironment'
 import { useSidebarCollapsed } from '@/hooks/useSidebarCollapsed'
 import { cn } from '@/lib/cn'
-import type { UserProfile } from '@/types'
+import type { FeatureName, UserProfile } from '@/types'
 import { ThemeToggle } from './ThemeToggle'
 
 const REPO_URL = 'https://github.com/daring667/soundpush'
 
-const BASE_NAV_ITEMS: Array<{ to: string; label: string; end: boolean; icon: IconType }> = [
+type NavItem = { to: string; label: string; end: boolean; icon: IconType; feature?: FeatureName }
+
+const BASE_NAV_ITEMS: NavItem[] = [
   { to: '/', get label() { return t("Dashboard") }, end: true, icon: LuLayoutDashboard },
   { to: '/accounts', get label() { return t("Accounts") }, end: false, icon: LuLink2 },
-  { to: '/playlists', get label() { return t("Playlists") }, end: false, icon: LuListMusic },
-  { to: '/sync', get label() { return t("Sync") }, end: false, icon: LuRefreshCw },
-  { to: '/transfers', get label() { return t("Transfers") }, end: false, icon: LuArrowLeftRight },
+  { to: '/playlists', get label() { return t("Playlists") }, end: false, icon: LuListMusic, feature: 'playlists' },
+  { to: '/sync', get label() { return t("Sync") }, end: false, icon: LuRefreshCw, feature: 'sync' },
+  { to: '/transfers', get label() { return t("Transfers") }, end: false, icon: LuArrowLeftRight, feature: 'transfers' },
   { to: '/activity', get label() { return t("Activity") }, end: false, icon: LuHistory },
-  { to: '/mappings', get label() { return t("Mappings") }, end: false, icon: LuMilestone },
+  { to: '/mappings', get label() { return t("Mappings") }, end: false, icon: LuMilestone, feature: 'mappings' },
   { to: '/settings', get label() { return t("Settings") }, end: false, icon: LuSettings2 },
 ]
 
-const LIBRARY_NAV_ITEM = { to: '/library', get label() { return t("Library") }, end: false, icon: LuBookMarked }
-const ADMIN_NAV_ITEM = { to: '/admin', get label() { return t("Admin") }, end: false, icon: LuShield }
+const LIBRARY_NAV_ITEM: NavItem = { to: '/library', get label() { return t("Library") }, end: false, icon: LuBookMarked, feature: 'library' }
+const ADMIN_NAV_ITEM: NavItem = { to: '/admin', get label() { return t("Admin") }, end: false, icon: LuShield }
 
 const PROJECT_LINKS: Array<{ href: string; label: string; short: string; icon: IconType }> = [
   { href: REPO_URL, get label() { return t("SoundPush on GitHub") }, get short() { return t("GitHub") }, icon: LuGithub },
@@ -63,12 +66,13 @@ export function Sidebar({ profile }: { profile?: ProfileControls }) {
   useTranslation()
   const [collapsed, toggleCollapsed] = useSidebarCollapsed()
   const [menuOpen, setMenuOpen] = useState(false)
+  const environment = useAppEnvironment()
   const navItems = [
     ...BASE_NAV_ITEMS.slice(0, 3),
     ...(profile?.multiuser ? [LIBRARY_NAV_ITEM] : []),
     ...BASE_NAV_ITEMS.slice(3),
     ...(profile?.user?.role === 'admin' ? [ADMIN_NAV_ITEM] : []),
-  ]
+  ].filter((item) => !item.feature || environment.enabled(item.feature))
 
   useEffect(() => {
     if (!menuOpen) return
