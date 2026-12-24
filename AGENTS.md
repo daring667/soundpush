@@ -377,13 +377,17 @@ pnpm -C frontend exec playwright install chromium
   `Accounts.tsx` слушает SSE `account_connection`, обновляет список и имеет fallback-poll.
   Гайды YTMusic/SoundCloud описывают общий серверный OAuth-клиент (без ввода client ID/secret).
 
-## Текущее состояние (2026-12-23)
+## Текущее состояние (2026-12-24)
 
-- Последний коммит до Этапа 1: `352ee91` (фикс `PYTHONPATH=/app` для admin CLI); Этап 1
-  (Connection Center) готов и закоммичен после этой даты. CI/деплой — см. `git log`/`../AGENTS.md`.
-- Локальные проверки после Этапа 1: `pytest tests/ -q` — **2645 passed, 1 skipped**;
-  `pnpm -C frontend lint`, `i18n:check` (16 языков, 1670 сообщений), `test:unit` (23),
-  `build`, `test:e2e` (включая `e2e/connection-center.cjs`: 375/430/1280px).
+- Этапы плана авторизации/наблюдаемости завершены: Этап 1 (Connection Center, `18538a6`),
+  Этап 2 (наблюдаемость B1, `cad265e`), Этап 3 (Telegram-алерты + health, `0b5aec9`). Отдельно —
+  Pages-редирект на основной сайт (`2ded128`) и упрощение гайда Яндекса (`7c2a82c`).
+- Релизы: `v0.6.0` (логи/журнал ошибок), `v0.7.0` (Telegram-алерты), `v0.8.0` (гайд Яндекса).
+- Локальные проверки: `pytest tests/ -q` — **2669 passed, 1 skipped**;
+  `pnpm -C frontend lint`, `i18n:check` (16 языков, 1722 сообщений), `test:unit` (23),
+  `build`, `test:e2e` — зелёные.
+- Production на `7c2a82c` (`homeserver`), `soundpush.service` active, `/health` → `{"ok":true}`;
+  Telegram-алерты и healthcheck-таймер активны (реальный алерт и агрегированный повтор проверены).
 - Открытые вопросы: закрытая регистрация/инвайты, git-история, живая проверка Яндекса.
 
 ## История состояния (2026-12-21)
