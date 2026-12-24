@@ -1711,5 +1711,15 @@
   "Unknown": "未知",
   "Users": "用户",
   "View user": "查看用户",
-  "{{total}} errors": "{{total}} 个错误"
+  "{{total}} errors": "{{total}} 个错误",
+  "Aggregation window: {{window}}": "聚合窗口：{{window}}",
+  "Disabled": "已禁用",
+  "Last error: {{message}}": "上次错误：{{message}}",
+  "Last sent: {{dateTime}}": "上次发送：{{dateTime}}",
+  "Last test: {{dateTime}}": "上次测试：{{dateTime}}",
+  "Minimum level: {{level}}": "最低级别：{{level}}",
+  "Pending repeats: {{count}}": "待处理重复项：{{count}}",
+  "Send test Telegram message": "发送 Telegram 测试消息",
+  "Telegram alerts": "Telegram 警报",
+  "Test message sent.": "测试消息已发送。"
 }

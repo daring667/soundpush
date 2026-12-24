@@ -7,7 +7,9 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
+from ...diagnostics import redact_text
 from ...services.accounts import CONNECTORS
+from ...services.alerts import AlertSendError
 from ...services.users import LastAdminError, UserNotFoundError, UserStoreError
 from ..security_audit import record_security_event
 
@@ -294,6 +296,42 @@ def _parse_time(value: str | None) -> float | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.timestamp()
+
+
+def _alerts(request: Request):
+    service = getattr(request.app.state, "alerts", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail="Alert service unavailable.")
+    return service
+
+
+@router.get("/alerts/status")
+async def alerts_status(request: Request):
+    _require_admin(request)
+    return await run_in_threadpool(_alerts(request).status)
+
+
+@router.post("/alerts/test")
+async def test_telegram_alert(request: Request):
+    admin = _require_admin(request)
+    service = _alerts(request)
+    try:
+        result = await run_in_threadpool(service.send_test)
+    except AlertSendError as exc:
+        await record_security_event(
+            request, "alerts.test", "failure", actor_id=admin["id"],
+        )
+        status = 409 if not service.config.configured else 502
+        raise HTTPException(status_code=status, detail=redact_text(str(exc))[:300]) from exc
+    except Exception as exc:
+        await record_security_event(
+            request, "alerts.test", "failure", actor_id=admin["id"],
+        )
+        raise HTTPException(
+            status_code=502, detail=redact_text(f"Telegram test failed: {exc}")[:300],
+        ) from exc
+    await record_security_event(request, "alerts.test", "success", actor_id=admin["id"])
+    return result
 
 
 @router.get("/errors/summary")

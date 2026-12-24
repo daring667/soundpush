@@ -1711,5 +1711,15 @@
   "Unknown": "অজানা",
   "Users": "ব্যবহারকারী",
   "View user": "ব্যবহারকারী দেখুন",
-  "{{total}} errors": "{{total}} ত্রুটি"
+  "{{total}} errors": "{{total}} ত্রুটি",
+  "Aggregation window: {{window}}": "একত্রীকরণ উইন্ডো: {{window}}",
+  "Disabled": "নিষ্ক্রিয়",
+  "Last error: {{message}}": "শেষ ত্রুটি: {{message}}",
+  "Last sent: {{dateTime}}": "শেষবার পাঠানো হয়েছে: {{dateTime}}",
+  "Last test: {{dateTime}}": "শেষ পরীক্ষা: {{dateTime}}",
+  "Minimum level: {{level}}": "ন্যূনতম স্তর: {{level}}",
+  "Pending repeats: {{count}}": "অপেক্ষমাণ পুনরাবৃত্তি: {{count}}",
+  "Send test Telegram message": "Telegram পরীক্ষামূলক বার্তা পাঠান",
+  "Telegram alerts": "Telegram সতর্কতা",
+  "Test message sent.": "পরীক্ষামূলক বার্তা পাঠানো হয়েছে।"
 }

@@ -14,6 +14,8 @@ _CREDENTIAL = re.compile(
 _BEARER = re.compile(r"(?i)(\bbearer\s+)([A-Za-z0-9._~+/=-]+)")
 _AUTH_CODE = re.compile(r"(?i)(\bcode=)([^&\s\"']+)")
 _COOKIE_HEADER = re.compile(r"(?i)(\bcookie\s*:\s*)([^\r\n]+)")
+# Telegram bot tokens are embedded in the request path (`/bot<id>:<token>/...`).
+_TELEGRAM_BOT = re.compile(r"(?i)(/bot)\d+:[A-Za-z0-9_-]{20,}")
 
 
 def redact_text(value):
@@ -26,6 +28,7 @@ def redact_text(value):
     text = _COOKIE_HEADER.sub(r"\1[redacted]", text)
     text = _BEARER.sub(r"\1[redacted]", text)
     text = _CREDENTIAL.sub(r"\1[redacted]", text)
+    text = _TELEGRAM_BOT.sub(r"\1[redacted]", text)
     return _AUTH_CODE.sub(r"\1[redacted]", text)
 
 

@@ -586,6 +586,48 @@ class ObservabilityService:
             "unacknowledged": unacknowledged,
         }
 
+    def max_event_id(self) -> int:
+        with self._lock:
+            row = self._db.execute("SELECT COALESCE(MAX(id), 0) AS id FROM error_events").fetchone()
+        return int(row["id"] or 0)
+
+    def events_after(self, last_id: int = 0, limit: int = 100) -> list[dict]:
+        """Return journal rows with id > last_id in insertion order for the alerter."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM error_events WHERE id > ? ORDER BY id ASC LIMIT ?",
+                (int(last_id or 0), max(1, min(int(limit or 100), 500))),
+            ).fetchall()
+        return [self._event_dict(row) for row in rows]
+
+    def mark_alerted(self, event_ids, *, now: float | None = None) -> int:
+        """Mark journal rows as handled by the Telegram alerter (idempotently)."""
+        ids = sorted({int(value) for value in (event_ids or []) if str(value).isdigit()})
+        if not ids:
+            return 0
+        stamp = float(now if now is not None else time.time())
+        updated = 0
+        with self._lock:
+            for offset in range(0, len(ids), 400):
+                chunk = ids[offset:offset + 400]
+                placeholders = ",".join("?" for _ in chunk)
+                self._db.execute("BEGIN IMMEDIATE")
+                try:
+                    cursor = self._db.execute(
+                        f"UPDATE error_events SET alerted_at = COALESCE(alerted_at, ?) "
+                        f"WHERE id IN ({placeholders})",
+                        [stamp, *chunk],
+                    )
+                    updated += int(cursor.rowcount or 0)
+                    self._db.execute("COMMIT")
+                except BaseException:
+                    try:
+                        self._db.execute("ROLLBACK")
+                    except sqlite3.Error:
+                        pass
+                    raise
+        return updated
+
     def get_event(self, identifier) -> dict | None:
         text = str(identifier or "").strip()
         if not text:

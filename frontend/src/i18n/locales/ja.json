@@ -1711,5 +1711,15 @@
   "Unknown": "不明",
   "Users": "ユーザー",
   "View user": "ユーザーを表示",
-  "{{total}} errors": "{{total}} 件のエラー"
+  "{{total}} errors": "{{total}} 件のエラー",
+  "Aggregation window: {{window}}": "集約ウィンドウ: {{window}}",
+  "Disabled": "無効",
+  "Last error: {{message}}": "最後のエラー: {{message}}",
+  "Last sent: {{dateTime}}": "最終送信: {{dateTime}}",
+  "Last test: {{dateTime}}": "最終テスト: {{dateTime}}",
+  "Minimum level: {{level}}": "最小レベル: {{level}}",
+  "Pending repeats: {{count}}": "保留中の再通知: {{count}}",
+  "Send test Telegram message": "Telegram テストメッセージを送信",
+  "Telegram alerts": "Telegram アラート",
+  "Test message sent.": "テストメッセージを送信しました。"
 }

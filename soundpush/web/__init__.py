@@ -24,6 +24,7 @@ from ..services.playlists import LinkStore
 from ..services.resolve_cache import ResolveCacheStore
 from ..services.settings import SettingsStore
 from ..services.activity_history import RETENTION_KEY, ActivityHistory
+from ..services.alerts import AlertService
 from ..services.observability import ObservabilityService, configure_json_logging
 from ..services.sync_service import SyncService
 from ..services.syncs import SyncStore
@@ -65,6 +66,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
 
     if multiuser:
         observability = ObservabilityService(settings.data_dir)
+        alerts = AlertService(observability, settings.data_dir)
         user_store = UserStore(settings.data_dir)
         user_auth = UserAuth(user_store)
         workspaces = WorkspaceManager(settings.data_dir, user_store, observability=observability)
@@ -77,6 +79,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
         @asynccontextmanager
         async def multiuser_lifespan(app: FastAPI):
             await workspaces.start_all()
+            await alerts.start()
             observability_cleanup = asyncio.create_task(prune_observability())
             try:
                 yield
@@ -84,6 +87,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
                 observability_cleanup.cancel()
                 with suppress(asyncio.CancelledError):
                     await observability_cleanup
+                await alerts.stop()
                 await workspaces.shutdown_all()
 
         app = FastAPI(title="SoundPush", lifespan=multiuser_lifespan)
@@ -97,6 +101,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
         )
         app.state.multiuser = True
         app.state.observability = observability
+        app.state.alerts = alerts
         app.state.root_settings = settings
         app.state.user_store = user_store
         app.state.user_auth = user_auth
@@ -162,6 +167,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
 
     configured_owner = ProfileAuth.owner_from_environment()
     observability = ObservabilityService(settings.data_dir)
+    alerts = AlertService(observability, settings.data_dir)
     folder_browser = FolderBrowser(settings)
     profile_auth = ProfileAuth(settings.data_dir, configured_owner)
     bus = bus or EventBus()
@@ -216,6 +222,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
         app.state.connection_attempts.expire_stale()
         transfers.recover_history()
         await sync_service.start()
+        await alerts.start()
         await playlist_backups.start()
         # Recover orphaned import jobs and prune stale terminal history.
         imports_service = getattr(app.state, "imports", None) or imports
@@ -229,6 +236,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
             history_cleanup.cancel()
             with suppress(asyncio.CancelledError):
                 await history_cleanup
+            await alerts.stop()
             await playlist_backups.shutdown()
             await sync_service.shutdown()
 
@@ -238,6 +246,7 @@ def create_app(settings=None, bus=None, sync_service=None, links=None, transfers
     app.add_middleware(RequestSecurity, settings=settings, profile_auth=profile_auth)
     app.state.multiuser = False
     app.state.observability = observability
+    app.state.alerts = alerts
     app.state.connection_attempts = ConnectionAttempts(settings.data_dir)
     app.state.profile_auth = profile_auth
     app.state.settings = settings

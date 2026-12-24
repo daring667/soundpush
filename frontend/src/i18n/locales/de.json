@@ -1711,5 +1711,15 @@
   "Unknown": "Unbekannt",
   "Users": "Benutzer",
   "View user": "Benutzer ansehen",
-  "{{total}} errors": "{{total}} Fehler"
+  "{{total}} errors": "{{total}} Fehler",
+  "Aggregation window: {{window}}": "Aggregationsfenster: {{window}}",
+  "Disabled": "Deaktiviert",
+  "Last error: {{message}}": "Letzter Fehler: {{message}}",
+  "Last sent: {{dateTime}}": "Letzte Zustellung: {{dateTime}}",
+  "Last test: {{dateTime}}": "Letzter Test: {{dateTime}}",
+  "Minimum level: {{level}}": "Mindeststufe: {{level}}",
+  "Pending repeats: {{count}}": "Ausstehende Wiederholungen: {{count}}",
+  "Send test Telegram message": "Telegram-Testnachricht senden",
+  "Telegram alerts": "Telegram-Warnmeldungen",
+  "Test message sent.": "Testnachricht gesendet."
 }

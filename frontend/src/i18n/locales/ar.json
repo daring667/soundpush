@@ -1851,5 +1851,15 @@
   "Unknown": "غير معروف",
   "Users": "المستخدمون",
   "View user": "عرض المستخدم",
-  "{{total}} errors": "{{total}} خطأ"
+  "{{total}} errors": "{{total}} خطأ",
+  "Aggregation window: {{window}}": "نافذة التجميع: {{window}}",
+  "Disabled": "معطّل",
+  "Last error: {{message}}": "آخر خطأ: {{message}}",
+  "Last sent: {{dateTime}}": "آخر إرسال: {{dateTime}}",
+  "Last test: {{dateTime}}": "آخر اختبار: {{dateTime}}",
+  "Minimum level: {{level}}": "الحد الأدنى للمستوى: {{level}}",
+  "Pending repeats: {{count}}": "التكرارات المعلّقة: {{count}}",
+  "Send test Telegram message": "إرسال رسالة اختبار إلى Telegram",
+  "Telegram alerts": "تنبيهات Telegram",
+  "Test message sent.": "تم إرسال رسالة الاختبار."
 }

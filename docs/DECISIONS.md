@@ -188,3 +188,62 @@ Short records of decisions that change SoundPush's architecture.
   formatter so container logs stay one JSON object per line. Telegram alerts
   and external log stacks (Loki/Grafana/OpenObserve) remain separate future
   stages.
+
+## ADR-006: Telegram alerting and health checks (observability Stage 3)
+
+- **Status:** accepted (2026-12-24)
+- **Context:** Stage 2 stored failures in the admin journal, but the owner had
+  to open the admin UI to notice critical errors. Stage 3 adds opt-in Telegram
+  notifications with per-fingerprint anti-spam while keeping bot credentials
+  out of git, API responses and logs.
+- **Decision:**
+  - Configuration is environment-only: `TELEGRAM_BOT_TOKEN`,
+    `TELEGRAM_ADMIN_CHAT_ID` (comma-separated chats allowed),
+    `SOUNDPUSH_ALERTS_ENABLED=1` (off by default),
+    `TELEGRAM_ALERTS_MIN_LEVEL=error` (default), and
+    `SOUNDPUSH_ALERTS_COOLDOWN_SECONDS=900`. `TELEGRAM_API_BASE_URL` may point
+    at a mock in tests. `AlertConfig` never serializes or returns the token.
+  - `services/alerts.py` defines `AlertService` and `deliver_telegram_text`.
+    The service polls new `error_events` rows above a persisted cursor,
+    ignores events below the minimum level, and delivers a redacted Telegram
+    message for each new fingerprint immediately. Repeats within the cooldown
+    are stored in `data/alerts.db` (`alert_pending`, `alert_state`,
+    `alert_meta`, SQLite WAL, owner-only `0600`); after the cooldown they are
+    sent as one message containing “ещё N раз”. Cursor and pending counts
+    survive restarts, so messages are not duplicated. On first start the
+    cursor is primed to the current maximum journal id (no backlog spam), and
+    while disabled the cursor keeps skipping old rows.
+  - Telegram delivery uses JSON `sendMessage` requests with timeout and
+    bounded retries/backoff (`requests`), treats 4xx except 429 as permanent,
+    respects `retry_after` on 429, caps text at 4096 characters, and stores
+    only a redacted error in `alert_meta`/status. `diagnostics.redact_text`
+    additionally strips `/bot<id>:<token>` paths; token values are replaced
+    before errors are redacted. Message text is redacted once more before
+    sending and contains only journal fields (user login, provider/profile,
+    job id, route, time, redacted message, repeat count).
+  - `AlertService` starts in both `create_app` branches (multiuser and legacy)
+    and logs structured `alerts_lifecycle` status without secrets. Missing
+    token/chat or `SOUNDPUSH_ALERTS_ENABLED=0` disables delivery without
+    affecting the application or journal writes.
+  - Admin-only API (multiuser): `GET /api/admin/alerts/status` returns
+    enabled/configured/active flags, min level, cooldown, last sent/test time,
+    redacted last error, pending counters and `test_available` (never the
+    token or chat id); `POST /api/admin/alerts/test` sends a test message to
+    the configured chats and records `alerts.test` in `security_audit` and
+    `alerts.test` in the structured log. Test sending works when token+chat
+    are configured even if automatic alerts are disabled; failures return a
+    redacted detail (`409` when unconfigured, `502` when Telegram rejects).
+  - Admin UI: the Errors tab (`AdminErrorsPanel.tsx`) renders a "Telegram
+    alerts" card with an Active/Disabled/Not configured badge, min level,
+    aggregation window, pending repeats, last sent/test times, last error and
+    a "Send test Telegram message" button. Strings are translated in all 16
+    locales and the `admin-errors.cjs` e2e scenario mocks the new endpoints.
+  - `scripts/healthcheck_alert.py` is a standalone stdlib probe for the public
+    `/health` (or local URL) intended for a systemd timer on the host. It
+    sends a Telegram alert when the endpoint fails, rate-limits repeats via a
+    local state file (default 30 min), and sends a recovery notice. It reads
+    the same server-side env vars/secrets file and never logs the token.
+- **Consequences:** the owner receives immediate Telegram notifications for
+  new failures and one aggregated follow-up instead of spam, can verify
+  delivery from the admin UI, and can detect a dead container/Funnel through
+  the external healthcheck. Stage 4 external log stacks remain optional.

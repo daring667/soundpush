@@ -7,7 +7,7 @@
 
 Продуктовый контекст и стоп-правила — в `../SOUNDPUSH_BUILD_PROMPT.md` и `../docs/PLAN_REVIEW.md`,
 план интеграции Яндекса — `../docs/PLAN_SOUNDPUSH_YANDEX.md`. Архитектуру Celery/SSE/PostgreSQL
-из этих документов не тащить: фактическая архитектура ниже и в `docs/DECISIONS.md` (ADR-001…ADR-005).
+из этих документов не тащить: фактическая архитектура ниже и в `docs/DECISIONS.md` (ADR-001…ADR-006).
 
 ## Карта репозитория
 
@@ -28,6 +28,7 @@ soundpush/                        Python-пакет (корень репозит
     private_files.py              owner_only() — приватные файлы/каталоги 0600/0700
     playlists.py, transfers.py, syncs.py, sync_service.py, resolve_cache.py, imports.py, activity_history.py, ...
     observability.py              ObservabilityService (error_events в observability.db), JSON-логи, fingerprint, retention
+    alerts.py                     AlertService/AlertConfig: Telegram-алерты из error_events, cooldown/агрегация, alerts.db, ретраи
   web/
     __init__.py                   create_app(): multiuser-ветка и legacy single-owner ветка
     workspaces.py                 UserWorkspace, WorkspaceManager, WorkspaceProxy, ContextVar текущего workspace
@@ -38,7 +39,7 @@ soundpush/                        Python-пакет (корень репозит
     security.py                   RequestSecurity: Host/Origin/CSP/CSRF-заголовок/размер тела/привязка workspace
     request_context.py             RequestContext: request_id/error_id, длительность, 5xx в error_events, record_failure
     routers/
-      admin.py                    /api/admin/*: пользователи, статистика, детали, библиотека, PATCH/DELETE
+      admin.py                    /api/admin/*: пользователи, статистика, детали, библиотека, PATCH/DELETE, errors*, alerts/status|test
       library.py                  /api/library*: личная библиотека, импорт/экспорт
       accounts.py                 /api/accounts*: профили, подключения (Connection Center), статусы, видимость
       settings.py, sync.py, syncs.py, events.py, playlists.py, imports.py, transfers.py, ...
@@ -53,8 +54,9 @@ tests/                            pytest-сьют (fakes/fixtures, без жив
   test_multiuser.py               auth, изоляция workspace, библиотека, админка, 4 сервиса
   test_release_notes.py           интеграционные тесты генератора релизных заметок на временных git-репо
   test_observability.py           JSON-логи/редакция, error_events, RequestContext, /api/admin/errors*
+  test_alerts.py                  Telegram-алерты: конфиг, ретраи/формат, cooldown/агрегация, рестарт, /api/admin/alerts*
 docs/
-  DECISIONS.md                    ADR-001 (мультиюзер), ADR-002 (четыре сервиса), ADR-003 (ops), ADR-004 (Connection Center), ADR-005 (observability B1)
+  DECISIONS.md                    ADR-001 (мультиюзер), ADR-002 (четыре сервиса), ADR-003 (ops), ADR-004 (Connection Center), ADR-005 (observability B1), ADR-006 (Telegram-алерты)
   providers/yandex-music.md       Проверенные факты об API Яндекса
   adding-a-provider.md, i18n/, plans/, design/, releases.md, ...
 .github/
@@ -64,7 +66,7 @@ docs/
   release_notes.py                версия/теги/заметки релиза по first-parent истории main
   release-notes/*.md              курируемые фрагменты заметок (подхватываются при добавлении в коммит)
   publish-release.sh              аттестация архива и публикация GitHub Release
-scripts/                          build/install/live_confidence.py (живые проверки — вручную)
+scripts/                          build/install/live_confidence.py (живые проверки — вручную), healthcheck_alert.py (внешний healthcheck → Telegram)
 promo/, site/                     Маркетинговая статическая витрина (не сам web-интерфейс приложения)
 ```
 
@@ -236,8 +238,26 @@ pnpm -C frontend exec playwright install chromium
       `GET /api/admin/errors/summary?hours=24`.
     - UI админки: вкладка «Ошибки» (`AdminErrorsPanel`): сводка, фильтры пользователь/сервис/
       уровень/период, поиск, группы по fingerprint, раскрытие деталей/metadata, копирование
-      `error_id`, подтверждение одиночное/группой, переход к карточке пользователя. Telegram-
-      алертер (Этап 3) отложен; внешние Loki/Grafana/OpenObserve (Этап 4) не входят.
+      `error_id`, подтверждение одиночное/группой, переход к карточке пользователя.
+    - **Telegram-алерты** (`services/alerts.py`, `data/alerts.db`): env только на сервере:
+      `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_CHAT_ID` (можно несколько через запятую),
+      `SOUNDPUSH_ALERTS_ENABLED=1` (по умолчанию выключено), `TELEGRAM_ALERTS_MIN_LEVEL=error`,
+      `SOUNDPUSH_ALERTS_COOLDOWN_SECONDS=900`. `AlertService` стартует в обоих режимах, читает новые
+      `error_events` по курсору, шлёт первый алерт по fingerprint сразу, повторы в окне cooldown
+      копит в `alert_pending` и отправляет одним сообщением «ещё N раз» после окна; состояние и
+      курсор переживают рестарт. Текст и ошибки редактируются (`redact_text`, включая
+      `/bot<id>:<token>`), лимит 4096 символов, ретраи/backoff, 429 `retry_after`, 4xx кроме 429 —
+      без повтора. Токен не попадает в API/логи/сообщения. Секреты на homeserver — в отдельном
+      `EnvironmentFile` (0600), не в git и не в `app.env`.
+    - Admin API алертов: `GET /api/admin/alerts/status` (только флаги/время/редактированный
+      `last_error`/счётчики, без токена и chat id), `POST /api/admin/alerts/test` (тестовое
+      сообщение; 409 если не настроено, 502 с безопасной деталью при отказе Telegram;
+      `alerts.test` в security_audit). В UI админки на вкладке «Ошибки» — карточка Telegram-
+      алертов со статусом, окном агрегации, pending и кнопкой тестового сообщения.
+    - Внешний healthcheck: `scripts/healthcheck_alert.py` (stdlib) проверяет `/health`, шлёт
+      Telegram при недоступности, ограничивает повторы state-файлом и уведомляет о
+      восстановлении; запускается systemd timer на homeserver. Внешние Loki/Grafana/OpenObserve
+      (Этап 4) не входят.
 - **Безопасность** (`web/security.py`):
   - Проверка единственного `Host` по allow-list (`localhost`, hostname, `SOUNDPUSH_ALLOWED_HOSTS`,
     host из `SOUNDPUSH_PUBLIC_URL`, приватные/loopback IP); ошибка 400 с подсказкой.

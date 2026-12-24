@@ -3,6 +3,8 @@ import { t } from '@/i18n'
 // production (FastAPI serves the built SPA); proxied through Vite in dev
 // (see vite.config.ts). No client-side base URL needed either way.
 import type {
+  AdminAlertStatus,
+  AdminAlertTestResponse,
   AdminErrorEvent,
   AdminErrorListResponse,
   AdminErrorSummary,
@@ -255,6 +257,11 @@ export const api = {
     ),
   adminAcknowledgeFingerprints: (fingerprints: string[]) =>
     request<{ updated: number }>('/api/admin/errors/acknowledge', json({ fingerprints })),
+
+  // Admin Telegram alert status and test message
+  adminAlertStatus: () => request<AdminAlertStatus>('/api/admin/alerts/status'),
+  adminSendTestAlert: () =>
+    request<AdminAlertTestResponse>('/api/admin/alerts/test', { method: 'POST' }),
 
   // Accounts
   getAccounts: () => request<Account[]>('/api/accounts'),

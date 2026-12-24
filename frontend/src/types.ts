@@ -1146,3 +1146,32 @@ export interface AdminErrorSummary {
   top_fingerprints: AdminErrorTopFingerprint[]
   last_event_at: number | null
 }
+
+// ---------------------------------------------------------------------------
+// Admin Telegram alert status (/api/admin/alerts*)
+// ---------------------------------------------------------------------------
+
+export interface AdminAlertStatus {
+  enabled: boolean
+  configured: boolean
+  active: boolean
+  token_configured: boolean
+  chat_configured: boolean
+  min_level: string
+  cooldown_seconds: number
+  poll_seconds: number
+  last_sent_at: number | null
+  last_test_at: number | null
+  last_error: string | null
+  last_error_at: number | null
+  pending_events: number
+  pending_fingerprints: number
+  test_available: boolean
+}
+
+export interface AdminAlertTestResponse {
+  ok: boolean
+  sent_at: number
+  timestamp: string
+  chats: number
+}

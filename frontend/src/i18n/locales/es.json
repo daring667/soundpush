@@ -1746,5 +1746,15 @@
   "Unknown": "Desconocido",
   "Users": "Usuarios",
   "View user": "Ver usuario",
-  "{{total}} errors": "{{total}} errores"
+  "{{total}} errors": "{{total}} errores",
+  "Aggregation window: {{window}}": "Ventana de agrupación: {{window}}",
+  "Disabled": "Desactivado",
+  "Last error: {{message}}": "Último error: {{message}}",
+  "Last sent: {{dateTime}}": "Último envío: {{dateTime}}",
+  "Last test: {{dateTime}}": "Última prueba: {{dateTime}}",
+  "Minimum level: {{level}}": "Nivel mínimo: {{level}}",
+  "Pending repeats: {{count}}": "Repeticiones pendientes: {{count}}",
+  "Send test Telegram message": "Enviar mensaje de prueba de Telegram",
+  "Telegram alerts": "Alertas de Telegram",
+  "Test message sent.": "Mensaje de prueba enviado."
 }

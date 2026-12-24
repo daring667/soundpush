@@ -1711,5 +1711,15 @@
   "Unknown": "Tidak diketahui",
   "Users": "Pengguna",
   "View user": "Lihat pengguna",
-  "{{total}} errors": "{{total}} kesalahan"
+  "{{total}} errors": "{{total}} kesalahan",
+  "Aggregation window: {{window}}": "Jendela agregasi: {{window}}",
+  "Disabled": "Nonaktif",
+  "Last error: {{message}}": "Kesalahan terakhir: {{message}}",
+  "Last sent: {{dateTime}}": "Terakhir dikirim: {{dateTime}}",
+  "Last test: {{dateTime}}": "Terakhir diuji: {{dateTime}}",
+  "Minimum level: {{level}}": "Level minimum: {{level}}",
+  "Pending repeats: {{count}}": "Pengulangan tertunda: {{count}}",
+  "Send test Telegram message": "Kirim pesan uji Telegram",
+  "Telegram alerts": "Peringatan Telegram",
+  "Test message sent.": "Pesan uji terkirim."
 }

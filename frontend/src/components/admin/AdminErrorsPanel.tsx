@@ -13,7 +13,7 @@ import { ServiceLogo } from '@/components/ui/ServiceLogo'
 import { LoadingStatus, Skeleton } from '@/components/ui/Skeleton'
 import { TextField } from '@/components/ui/TextField'
 import { serviceLogoId, tagLabel } from '@/lib/constants'
-import { formatDateTime, formatNumber } from '@/lib/format'
+import { formatDateTime, formatInterval, formatNumber } from '@/lib/format'
 import { cn } from '@/lib/cn'
 import type { AdminErrorEvent, AdminUserSummary } from '@/types'
 
@@ -59,6 +59,8 @@ export function AdminErrorsPanel({ users, onInspectUser }: AdminErrorsPanelProps
   const [page, setPage] = useState(1)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busyGroup, setBusyGroup] = useState<string | null>(null)
+  const [testBusy, setTestBusy] = useState(false)
+  const [testNotice, setTestNotice] = useState<string | null>(null)
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -71,6 +73,10 @@ export function AdminErrorsPanel({ users, onInspectUser }: AdminErrorsPanelProps
   const { data: summary, mutate: mutateSummary } = useSWR(
     'admin-errors-summary',
     () => api.adminErrorSummary(24),
+  )
+  const { data: alertStatus, mutate: mutateAlertStatus } = useSWR(
+    'admin-alert-status',
+    () => api.adminAlertStatus(),
   )
 
   const listKey = ['admin-errors', level, provider, userId, fromTs ?? 'all', debouncedSearch, page, fingerprint]
@@ -117,7 +123,44 @@ export function AdminErrorsPanel({ users, onInspectUser }: AdminErrorsPanelProps
   async function refreshAll() {
     await mutate()
     await mutateSummary()
+    await mutateAlertStatus()
   }
+
+  async function sendTestAlert() {
+    setTestBusy(true)
+    setActionError(null)
+    setTestNotice(null)
+    try {
+      await api.adminSendTestAlert()
+      setTestNotice(t('Test message sent.'))
+      await mutateAlertStatus()
+    } catch (err) {
+      setActionError(errorMessage(err))
+      await mutateAlertStatus()
+    } finally {
+      setTestBusy(false)
+    }
+  }
+
+  const alertState = !alertStatus
+    ? 'loading'
+    : alertStatus.active
+      ? 'active'
+      : !alertStatus.enabled
+        ? 'disabled'
+        : 'unconfigured'
+  const alertStatusLabel = alertState === 'active'
+    ? t('Active')
+    : alertState === 'disabled'
+      ? t('Disabled')
+      : alertState === 'unconfigured'
+        ? t('Not configured')
+        : t('Loading…')
+  const alertStatusTone = alertState === 'active'
+    ? 'bg-success-soft text-success'
+    : alertState === 'unconfigured'
+      ? 'bg-warning-soft text-warning'
+      : 'bg-neutral-soft text-text-3'
 
   const providerOptions = [
     { value: '', label: t('All services') },
@@ -162,6 +205,57 @@ export function AdminErrorsPanel({ users, onInspectUser }: AdminErrorsPanelProps
           {actionError}
         </p>
       )}
+
+      <Card className="p-4" data-alert-status={alertState}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-bold text-text">{t('Telegram alerts')}</h2>
+              <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-bold', alertStatusTone)}>
+                {alertStatusLabel}
+              </span>
+            </div>
+            {alertStatus && (
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-3">
+                <span>{t('Minimum level: {{level}}', { level: alertStatus.min_level })}</span>
+                <span aria-hidden="true">·</span>
+                <span>{t('Aggregation window: {{window}}', { window: formatInterval(alertStatus.cooldown_seconds) })}</span>
+                <span aria-hidden="true">·</span>
+                <span>{t('Pending repeats: {{count}}', { count: formatNumber(alertStatus.pending_events) })}</span>
+                {alertStatus.last_sent_at !== null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{t('Last sent: {{dateTime}}', { dateTime: formatTimestamp(alertStatus.last_sent_at) })}</span>
+                  </>
+                )}
+                {alertStatus.last_test_at !== null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{t('Last test: {{dateTime}}', { dateTime: formatTimestamp(alertStatus.last_test_at) })}</span>
+                  </>
+                )}
+              </p>
+            )}
+            {alertStatus?.last_error && (
+              <p role="alert" className="mt-2 break-words rounded-control bg-danger-soft px-2 py-1 text-xs text-danger">
+                {t('Last error: {{message}}', { message: alertStatus.last_error })}
+              </p>
+            )}
+            {testNotice && (
+              <p role="status" className="mt-2 text-xs font-medium text-success">{testNotice}</p>
+            )}
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={testBusy}
+            disabled={!alertStatus?.test_available}
+            onClick={() => void sendTestAlert()}
+          >
+            {t('Send test Telegram message')}
+          </Button>
+        </div>
+      </Card>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <ErrorStatCard label={t('Errors (24h)')} value={formatNumber(summary?.total ?? 0)} />

@@ -1711,5 +1711,15 @@
   "Unknown": "Không rõ",
   "Users": "Người dùng",
   "View user": "Xem người dùng",
-  "{{total}} errors": "{{total}} lỗi"
+  "{{total}} errors": "{{total}} lỗi",
+  "Aggregation window: {{window}}": "Cửa sổ tổng hợp: {{window}}",
+  "Disabled": "Đã tắt",
+  "Last error: {{message}}": "Lỗi gần nhất: {{message}}",
+  "Last sent: {{dateTime}}": "Gửi gần nhất: {{dateTime}}",
+  "Last test: {{dateTime}}": "Kiểm tra gần nhất: {{dateTime}}",
+  "Minimum level: {{level}}": "Mức tối thiểu: {{level}}",
+  "Pending repeats: {{count}}": "Lần lặp đang chờ: {{count}}",
+  "Send test Telegram message": "Gửi tin nhắn thử Telegram",
+  "Telegram alerts": "Cảnh báo Telegram",
+  "Test message sent.": "Đã gửi tin nhắn thử."
 }

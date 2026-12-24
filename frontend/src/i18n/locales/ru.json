@@ -1781,5 +1781,15 @@
   "Unknown": "Неизвестно",
   "Users": "Пользователи",
   "View user": "Открыть пользователя",
-  "{{total}} errors": "Ошибок: {{total}}"
+  "{{total}} errors": "Ошибок: {{total}}",
+  "Aggregation window: {{window}}": "Окно агрегации: {{window}}",
+  "Disabled": "Отключено",
+  "Last error: {{message}}": "Последняя ошибка: {{message}}",
+  "Last sent: {{dateTime}}": "Последняя отправка: {{dateTime}}",
+  "Last test: {{dateTime}}": "Последний тест: {{dateTime}}",
+  "Minimum level: {{level}}": "Минимальный уровень: {{level}}",
+  "Pending repeats: {{count}}": "Ожидают повторы: {{count}}",
+  "Send test Telegram message": "Отправить тестовое сообщение в Telegram",
+  "Telegram alerts": "Уведомления в Telegram",
+  "Test message sent.": "Тестовое сообщение отправлено."
 }

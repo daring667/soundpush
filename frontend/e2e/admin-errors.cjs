@@ -182,6 +182,7 @@ async function main() {
   const errors = []
   const calls = []
   const events = makeEvents()
+  let alertTestedAt = null
 
   try {
     const context = await browser.newContext({
@@ -225,6 +226,20 @@ async function main() {
       }
       if (p === '/api/admin/users/u-alice/library' && method === 'GET') {
         return send(ALICE_LIBRARY)
+      }
+      if (p === '/api/admin/alerts/status' && method === 'GET') {
+        return send({
+          enabled: false, configured: true, active: false,
+          token_configured: true, chat_configured: true,
+          min_level: 'warning', cooldown_seconds: 900, poll_seconds: 2,
+          last_sent_at: null, last_test_at: alertTestedAt,
+          last_error: null, last_error_at: null,
+          pending_events: 0, pending_fingerprints: 0, test_available: true,
+        })
+      }
+      if (p === '/api/admin/alerts/test' && method === 'POST') {
+        alertTestedAt = NOW
+        return send({ ok: true, sent_at: NOW, timestamp: new Date(NOW * 1000).toISOString(), chats: 1 })
       }
       if (p === '/api/admin/errors/summary' && method === 'GET') {
         const sortedGroups = grouped(events)
@@ -313,6 +328,16 @@ async function main() {
     assert.ok(unackedCard.includes('2'), `summary shows unacknowledged count (${unackedCard})`)
     await page.locator('[data-error-group="fp-spotify-1111"]').waitFor()
     console.log('PASS: Errors tab lists summary, groups, and journal rows')
+
+    // Telegram alert status and manual test delivery button.
+    await page.locator('[data-alert-status="disabled"]').waitFor()
+    await page.getByText('Telegram alerts', { exact: true }).waitFor()
+    await page.getByText('Minimum level: warning', { exact: true }).waitFor()
+    await page.getByText('Aggregation window: 15m', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Send test Telegram message', exact: true }).click()
+    await page.getByText('Test message sent.', { exact: true }).waitFor()
+    assert.ok(calls.some(call => call.method === 'POST' && call.path === '/api/admin/alerts/test'))
+    console.log('PASS: Telegram alert status and test message button')
 
     // Service filter narrows the journal; clearing restores both services.
     const service = page.getByLabel('Service', { exact: true })

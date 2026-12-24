@@ -1711,5 +1711,15 @@
   "Unknown": "Bilinmiyor",
   "Users": "Kullanıcılar",
   "View user": "Kullanıcıyı görüntüle",
-  "{{total}} errors": "{{total}} hata"
+  "{{total}} errors": "{{total}} hata",
+  "Aggregation window: {{window}}": "Toplama penceresi: {{window}}",
+  "Disabled": "Devre dışı",
+  "Last error: {{message}}": "Son hata: {{message}}",
+  "Last sent: {{dateTime}}": "Son gönderim: {{dateTime}}",
+  "Last test: {{dateTime}}": "Son test: {{dateTime}}",
+  "Minimum level: {{level}}": "Minimum seviye: {{level}}",
+  "Pending repeats: {{count}}": "Bekleyen tekrarlar: {{count}}",
+  "Send test Telegram message": "Telegram test mesajı gönder",
+  "Telegram alerts": "Telegram uyarıları",
+  "Test message sent.": "Test mesajı gönderildi."
 }

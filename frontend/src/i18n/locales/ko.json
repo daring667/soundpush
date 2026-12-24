@@ -1711,5 +1711,15 @@
   "Unknown": "알 수 없음",
   "Users": "사용자",
   "View user": "사용자 보기",
-  "{{total}} errors": "오류 {{total}}개"
+  "{{total}} errors": "오류 {{total}}개",
+  "Aggregation window: {{window}}": "집계 기간: {{window}}",
+  "Disabled": "비활성화됨",
+  "Last error: {{message}}": "마지막 오류: {{message}}",
+  "Last sent: {{dateTime}}": "마지막 전송: {{dateTime}}",
+  "Last test: {{dateTime}}": "마지막 테스트: {{dateTime}}",
+  "Minimum level: {{level}}": "최소 수준: {{level}}",
+  "Pending repeats: {{count}}": "대기 중인 반복: {{count}}",
+  "Send test Telegram message": "Telegram 테스트 메시지 보내기",
+  "Telegram alerts": "Telegram 알림",
+  "Test message sent.": "테스트 메시지를 보냈습니다."
 }
