@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
-MAIN_SITE = "https://homeserver.tail4f778c.ts.net:8443/"
+MAIN_SITE = "https://soundpush.tail4f778c.ts.net:8443/"
 
 
 def test_pages_site_is_only_a_redirect_to_the_main_site():
