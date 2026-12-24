@@ -16,6 +16,17 @@ REF="${1:-origin/dev}"
 
 log() { printf '%s %s\n' "$(date -Is)" "$*" | tee -a "$LOG"; }
 
+wait_health() {
+  local attempt
+  for attempt in $(seq 1 30); do
+    if curl -fsS --max-time 3 "$HEALTH_URL" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
 exec 9>"$LOCK"
 flock -n 9 || { log "deploy skipped: another Development deploy is running"; exit 0; }
 
@@ -41,6 +52,7 @@ fi
 
 log "deploy start ref=$REF commit=$commit previous=$previous"
 git checkout --quiet --detach "$commit"
+chmod -R u+rwX,go+rX "$REPO"
 if ! podman build -t "$IMAGE" "$REPO" >> "$LOG" 2>&1; then
   log "deploy failed: image build for $commit; restoring checkout $previous"
   git checkout --quiet --detach "$previous"
@@ -50,7 +62,7 @@ digest=$(podman image inspect --format '{{.Digest}}' "$IMAGE" 2>/dev/null || tru
 systemctl --user daemon-reload
 systemctl --user restart soundpush-dev.service
 
-if curl -fsS --max-time 5 "$HEALTH_URL" >/dev/null 2>&1; then
+if wait_health; then
   log "deployed ref=$REF commit=$commit image=$IMAGE digest=${digest:-unknown} health=ok"
 else
   log "deployed ref=$REF commit=$commit image=$IMAGE digest=${digest:-unknown} health=FAILED"
