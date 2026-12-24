@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from ..services.features import FeatureFlags
 from .profile_auth import MAX_CREDENTIAL_BODY, PUBLIC_AUTH_ROUTES
 
 MAX_REQUEST_BYTES = 10 * 1024 * 1024 + 64 * 1024
@@ -35,10 +36,11 @@ RESPONSE_HEADERS = {
 
 
 class RequestSecurity:
-    def __init__(self, app, settings, profile_auth, workspace_manager=None):
+    def __init__(self, app, settings, profile_auth, workspace_manager=None, features=None):
         self.app, self.settings = app, settings
         self.profile_auth = profile_auth
         self.workspace_manager = workspace_manager
+        self.features = features or FeatureFlags()
 
     def _public_url(self):
         return self.settings.get("SOUNDPUSH_PUBLIC_URL") or os.getenv("SOUNDPUSH_PUBLIC_URL", "")
@@ -169,6 +171,18 @@ class RequestSecurity:
         denied = await owner_admission_error()
         if denied is not None:
             return await denied(scope, receive, send)
+
+        feature = self.features.feature_for_path(path)
+        if feature is not None and not self.features.enabled(feature):
+            return await JSONResponse(
+                {
+                    "detail": "This feature is temporarily unavailable.",
+                    "code": "feature_disabled",
+                    "feature": feature,
+                },
+                status_code=503,
+                headers={"Cache-Control": "no-store", "Retry-After": "300"},
+            )(scope, receive, send)
 
         if mutation:
             origins = headers.get(b"origin", [])

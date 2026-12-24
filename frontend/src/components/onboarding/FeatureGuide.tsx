@@ -6,6 +6,7 @@ import { LuChevronDown } from 'react-icons/lu'
 import { t, useTranslation } from '@/i18n'
 import { cn } from '@/lib/cn'
 import { formatNumber } from '@/lib/format'
+import { useAppEnvironment } from '@/hooks/useAppEnvironment'
 import { useFeatureGuides } from '@/hooks/useFeatureGuides'
 
 import { featureGuide, type FeatureGuideId } from './guides'
@@ -23,7 +24,11 @@ export function FeatureGuide({ page }: { page: FeatureGuideId }) {
 
 function GuideDisclosure({ page }: { page: FeatureGuideId }) {
   useTranslation()
+  const environment = useAppEnvironment()
   const guide = featureGuide(page)
+  const steps = guide.steps
+    .map((step, index) => ({ step, index }))
+    .filter(({ step }) => !step.feature || environment.enabled(step.feature))
   const headingId = useId()
   const contentId = useId()
   const tour = useFeatureTour(page)
@@ -82,9 +87,9 @@ function GuideDisclosure({ page }: { page: FeatureGuideId }) {
       <div id={contentId} hidden={!open} className="border-t border-border px-4 pb-4 pt-4 sm:px-5">
         {guide.intro && <p className="mb-4 text-sm leading-relaxed text-text-2">{guide.intro}</p>}
         <List className={cn('grid gap-4', guide.choices ? 'sm:grid-cols-2 xl:grid-cols-4' : 'md:grid-cols-3')}>
-          {guide.steps.map((step, index) => (
+          {steps.map(({ step, index }, position) => (
             <li key={index} className="flex min-w-0 gap-2.5">
-              {!guide.choices && <span aria-hidden="true" className="pt-0.5 text-xs font-semibold text-text-3">{formatNumber(index + 1)}.</span>}
+              {!guide.choices && <span aria-hidden="true" className="pt-0.5 text-xs font-semibold text-text-3">{formatNumber(position + 1)}.</span>}
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-text">
                   {step.to ? (

@@ -15,6 +15,7 @@ import { LoadingStatus, Skeleton } from '@/components/ui/Skeleton'
 import { SelectField } from '@/components/ui/SelectField'
 import { BUTTON_BASE_CLASSES, BUTTON_SIZE_CLASSES, BUTTON_VARIANT_CLASSES } from '@/components/ui/buttonStyles'
 import { useAccounts } from '@/hooks/useAccounts'
+import { useFeature } from '@/hooks/useAppEnvironment'
 import { useLinks } from '@/hooks/useLinks'
 import { useProviderPlaylists } from '@/hooks/useProviderPlaylists'
 import { canSyncAccount, capabilitiesOf } from '@/lib/accountCapabilities'
@@ -46,6 +47,8 @@ function savedSort(): PlaylistSort {
 export default function Playlists() {
   useTranslation()
   const navigate = useNavigate()
+  const importsEnabled = useFeature('imports')
+  const syncEnabled = useFeature('sync')
   const { accounts, loading: accountsLoading, error: accountsError } = useAccounts()
   const connectedAccounts = useMemo(
     () => accounts?.filter((account) => account.state === 'connected' && capabilitiesOf(account).library_read) ?? [],
@@ -54,7 +57,7 @@ export default function Playlists() {
   const syncAccounts = useMemo(() => accounts?.filter(canSyncAccount) ?? [], [accounts])
   const connectedIds = useMemo(() => connectedAccounts.map((a) => a.id), [connectedAccounts])
   const { entries, refresh: refreshPlaylists } = useProviderPlaylists(connectedIds)
-  const { links, loading: linksLoading, error: linksError, refresh: refreshLinks } = useLinks()
+  const { links, loading: linksLoading, error: linksError, refresh: refreshLinks } = useLinks(syncEnabled)
 
   const [editorTarget, setEditorTarget] = useState<PlaylistLink | 'new' | null>(null)
   const [playlistSort, setPlaylistSort] = useState<PlaylistSort>(savedSort)
@@ -94,9 +97,11 @@ export default function Playlists() {
           <h1 className="text-xl font-bold tracking-tight text-text sm:text-[22px]">{t("Playlists")}</h1>
           <p className="mt-1 max-w-2xl text-sm text-text-3">{t("Browse what's on each connected service, and pair up playlists that don't share a name.")}</p>
         </div>
-        <Button icon={<LuPlus className="size-4" aria-hidden="true" />} onClick={() => navigate('/playlists/create')}>
-          {t('Create Playlist')}
-        </Button>
+        {importsEnabled && (
+          <Button icon={<LuPlus className="size-4" aria-hidden="true" />} onClick={() => navigate('/playlists/create')}>
+            {t('Create Playlist')}
+          </Button>
+        )}
       </div>
 
       <FeatureGuide page="playlists" />
@@ -173,7 +178,7 @@ export default function Playlists() {
         ) : null}
       </section>
 
-      <section className="flex flex-col gap-4">
+      {syncEnabled && <section className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-baseline gap-2.5">
             <h2 className="text-[17px] font-bold text-text">{t("Pairings")}</h2>
@@ -228,9 +233,9 @@ export default function Playlists() {
             description={t("Pair differently named playlists for a sync. A pairing alone does not start copying.")}
           />
         )}
-      </section>
+      </section>}
 
-      <LinkEditorModal
+      {syncEnabled && <LinkEditorModal
         open={editorTarget !== null}
         onClose={() => setEditorTarget(null)}
         link={editorTarget === 'new' ? null : editorTarget}
@@ -240,7 +245,7 @@ export default function Playlists() {
           setEditorTarget(null)
           void refreshLinks()
         }}
-      />
+      />}
       <PlaylistDetailModal
         account={viewerTarget?.account ?? null}
         playlist={viewerTarget?.playlist ?? null}

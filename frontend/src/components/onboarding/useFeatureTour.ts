@@ -4,6 +4,7 @@ import { driver, type Driver } from 'driver.js'
 import 'driver.js/dist/driver.css'
 import './tour.css'
 
+import { useAppEnvironment } from '@/hooks/useAppEnvironment'
 import { t, useTranslation } from '@/i18n'
 
 import { featureGuide, type FeatureGuideId } from './guides'
@@ -14,6 +15,7 @@ const STORAGE_PREFIX = 'soundpush-tour-v1:'
 
 export function useFeatureTour(page: FeatureGuideId) {
   const { i18n } = useTranslation()
+  const environment = useAppEnvironment()
   const location = useLocation()
   const navigate = useNavigate()
   const active = useRef<Driver | null>(null)
@@ -30,11 +32,13 @@ export function useFeatureTour(page: FeatureGuideId) {
 
   function start(launcher: HTMLElement) {
     stop.current?.()
-    const steps = featureTour(page).filter(step => findTourTarget(step.targets))
+    const steps = featureTour(page).filter(step =>
+      (!step.feature || environment.enabled(step.feature)) && findTourTarget(step.targets))
     if (!steps.length) {
       const guide = featureGuide(page)
+      const first = guide.steps.find(step => !step.feature || environment.enabled(step.feature)) ?? guide.steps[0]
       steps.push({ targets: ['#main-content h1'], title: guide.feature,
-        body: guide.intro ?? guide.note ?? guide.steps[0].body })
+        body: guide.intro ?? guide.note ?? first.body })
     }
     const root = document.getElementById('root')
     const previousInert = root?.inert ?? false

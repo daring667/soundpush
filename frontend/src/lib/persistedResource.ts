@@ -88,11 +88,15 @@ export function usePersistedResource<T>(
   resource: string,
   fetcher: () => Promise<T>,
   validate: ResourceValidator<T>,
+  { enabled = true }: { enabled?: boolean } = {},
 ) {
-  const fallbackData = useMemo(() => readPersistedResource(resource, validate), [resource, validate])
+  const fallbackData = useMemo(
+    () => (enabled ? readPersistedResource(resource, validate) : undefined),
+    [enabled, resource, validate],
+  )
 
   const { data, error, isLoading, isValidating, mutate } = useSWR<T>(
-    ['soundpush-resource', resource],
+    enabled ? ['soundpush-resource', resource] : null,
     async () => {
       const fresh = await fetcher()
       if (!validate(fresh)) throw new Error(`The server returned invalid ${resource} data.`)

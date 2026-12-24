@@ -18,6 +18,7 @@ from ..services.account_profiles import (
 )
 from ..services.activity_history import RETENTION_KEY, ActivityHistory
 from ..services.events import EventBus
+from ..services.features import FeatureFlags
 from ..services.folders import FolderBrowser
 from ..services.imports import ImportService
 from ..services.playlist_backups import PlaylistBackupService, PlaylistBackupStore
@@ -109,11 +110,13 @@ class UserWorkspace:
             observability=self.observability,
             user_id=self.user_id,
             user_login=self.user_login,
+            features=manager.features,
         )
         self.links = LinkStore(dir=self.data_dir, profiles=self.account_profiles)
         self.transfers = TransferService(
             self.settings, self.bus, self.sync, profiles=self.account_profiles,
             observability=self.observability, user_id=self.user_id, user_login=self.user_login,
+            features=manager.features,
         )
         self.resolve_cache = ResolveCacheStore(
             self.settings, self.sync, profiles=self.account_profiles
@@ -129,6 +132,7 @@ class UserWorkspace:
             observability=self.observability,
             user_id=self.user_id,
             user_login=self.user_login,
+            features=manager.features,
         )
         self.imports = ImportService(
             bus=self.bus,
@@ -138,6 +142,7 @@ class UserWorkspace:
             observability=self.observability,
             user_id=self.user_id,
             user_login=self.user_login,
+            features=manager.features,
         )
         self.connection_attempts = ConnectionAttempts(self.data_dir)
         self._started = False
@@ -185,9 +190,10 @@ class UserWorkspace:
 class WorkspaceManager:
     """Lifecycle and ContextVar routing for per-user workspaces."""
 
-    def __init__(self, root_dir: Path | str, user_store, observability=None):
+    def __init__(self, root_dir: Path | str, user_store, observability=None, features=None):
         self.root_dir = Path(root_dir).resolve()
         self.observability = observability
+        self.features = features or FeatureFlags()
         self.users_root = (self.root_dir / "users").resolve()
         self.users_root.mkdir(parents=True, exist_ok=True)
         owner_only(self.users_root, directory=True)

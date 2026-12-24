@@ -975,12 +975,24 @@ export interface UserProfile {
   last_login_at?: number | null
 }
 
+export type FeatureName =
+  | 'library'
+  | 'playlists'
+  | 'sync'
+  | 'transfers'
+  | 'imports'
+  | 'playlist_backups'
+  | 'mappings'
+
 export interface AuthSession {
   enabled: boolean
   authenticated: boolean
   multiuser?: boolean
   user?: UserProfile | null
   providers?: string[]
+  environment?: string
+  development?: boolean
+  features?: Partial<Record<FeatureName, boolean>>
 }
 
 export interface LibraryTrack {

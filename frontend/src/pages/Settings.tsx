@@ -18,6 +18,7 @@ import { SettingsGroup } from '@/components/ui/SettingsGroup'
 import { TextField } from '@/components/ui/TextField'
 import { Toggle } from '@/components/ui/Toggle'
 import { useFeatureGuides } from '@/hooks/useFeatureGuides'
+import { useFeature } from '@/hooks/useAppEnvironment'
 import { useOwnerSignIn } from '@/hooks/useOwnerSignIn'
 import { useSettings } from '@/hooks/useSettings'
 import { modeLabel, setAppearance, useAppearance } from '@/lib/appearance'
@@ -52,10 +53,16 @@ function settingsForm(settings: SettingsMap): SettingsMap {
 export default function Settings() {
   useTranslation()
   const { multiuser } = useOwnerSignIn()
+  const syncEnabled = useFeature('sync')
+  const backupsEnabled = useFeature('playlist_backups')
+  const importsEnabled = useFeature('imports')
   const [guidesVisible, setGuidesVisible] = useFeatureGuides()
   const [params] = useSearchParams()
   const { appearance } = useAppearance()
-  const section = ['appearance', 'backups', 'downloads'].includes(params.get('section') ?? '') ? params.get('section')! : 'general'
+  const requestedSection = params.get('section') ?? ''
+  const section = ['appearance', 'backups', 'downloads'].includes(requestedSection)
+    && (requestedSection !== 'backups' || backupsEnabled)
+    ? requestedSection : 'general'
   const { settings, loading, error, refresh } = useSettings()
   const initialServerForm = settings ? settingsForm(settings) : null
   const [form, setForm] = useState<SettingsMap | null>(() => initialServerForm)
@@ -126,19 +133,21 @@ export default function Settings() {
         <p className="mt-1 text-sm text-text-3">
           {t("Profile, appearance, downloads, and persistent playlist archives. Provider credentials live on the Accounts page.")}
         </p>
-        <Link
-          to="/sync"
-          className="mt-1.5 inline-flex items-center gap-1 text-[13px] font-semibold text-accent hover:text-accent-hover"
-        >
-          {t("Manage your syncs on the Sync tab")}
-          <LuArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
-        </Link>
+        {syncEnabled && (
+          <Link
+            to="/sync"
+            className="mt-1.5 inline-flex items-center gap-1 text-[13px] font-semibold text-accent hover:text-accent-hover"
+          >
+            {t("Manage your syncs on the Sync tab")}
+            <LuArrowRight className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />
+          </Link>
+        )}
       </div>
 
       {error && <p className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">{t("Could not load settings: {{error}}", { error: error })}</p>}
 
       <nav aria-label={t("Settings sections")} className="flex flex-wrap gap-1 rounded-card border border-border bg-surface p-1.5">
-        {[['general', t('General')], ['appearance', t('Appearance')], ['backups', t('Playlist backups')], ['downloads', t('Downloads & Jellyfin')]].map(([key, title]) => (
+        {[['general', t('General')], ['appearance', t('Appearance')], ...(backupsEnabled ? [['backups', t('Playlist backups')]] : []), ['downloads', t('Downloads & Jellyfin')]].map(([key, title]) => (
           <Link key={key} to={key === 'general' ? "/settings" : `/settings?section=${key}`}
             aria-current={section === key ? "page" : undefined}
             className={cn('flex min-h-11 items-center rounded-control px-4 text-sm font-semibold',
@@ -185,7 +194,7 @@ export default function Settings() {
 
       {section === 'appearance' && <AppearanceSettings />}
 
-      {section === 'backups' && (
+      {section === 'backups' && backupsEnabled && (
       <SettingsGroup label={t("PLAYLIST ARCHIVE")}>
         <ScheduledPlaylistBackups />
       </SettingsGroup>
@@ -218,7 +227,7 @@ export default function Settings() {
                 onChange={(e) => setField('DISPLAY_NAME', e.target.value)}
               />
             </SettingsGroup>
-            <SettingsGroup label={t("CREATE PLAYLIST")}>
+            {importsEnabled && <SettingsGroup label={t("CREATE PLAYLIST")}>
               <SelectField
                 label={t("Default source")}
                 help={t("Choose which input method is selected by default when creating a playlist")}
@@ -230,7 +239,7 @@ export default function Settings() {
                   { value: 'url', label: t('URL') },
                 ]}
               />
-            </SettingsGroup>
+            </SettingsGroup>}
             <SettingsGroup label={t('Activity history')}>
               <TextField
                 type="number"

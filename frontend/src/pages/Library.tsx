@@ -25,6 +25,7 @@ import { LoadingStatus, Skeleton } from '@/components/ui/Skeleton'
 import { TextField } from '@/components/ui/TextField'
 import { Toggle } from '@/components/ui/Toggle'
 import { useAccounts } from '@/hooks/useAccounts'
+import { useFeature } from '@/hooks/useAppEnvironment'
 import { useProviderPlaylists } from '@/hooks/useProviderPlaylists'
 import { canBeSyncSource, canSyncAccount } from '@/lib/accountCapabilities'
 import { serviceLogoId, tagLabel } from '@/lib/constants'
@@ -35,6 +36,7 @@ const PAGE_LIMIT = 50
 
 export default function Library() {
   useTranslation()
+  const importsEnabled = useFeature('imports')
   const navigate = useNavigate()
   const { accounts } = useAccounts()
   const [query, setQuery] = useState('')
@@ -145,15 +147,17 @@ export default function Library() {
           >
             {t("Import from playlist")}
           </Button>
-          <Button
-            icon={<LuUpload className="size-4" aria-hidden="true" />}
-            disabled={total === 0 || writableAccounts.length === 0}
-            onClick={() => setExportOpen(true)}
-          >
-            {selectedIds.size > 0
-              ? t("Export selected ({{count}})", { count: selectedIds.size })
-              : t("Export to playlist")}
-          </Button>
+          {importsEnabled && (
+            <Button
+              icon={<LuUpload className="size-4" aria-hidden="true" />}
+              disabled={total === 0 || writableAccounts.length === 0}
+              onClick={() => setExportOpen(true)}
+            >
+              {selectedIds.size > 0
+                ? t("Export selected ({{count}})", { count: selectedIds.size })
+                : t("Export to playlist")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -354,7 +358,7 @@ export default function Library() {
         />
       )}
 
-      {exportOpen && (
+      {importsEnabled && exportOpen && (
         <ExportLibraryModal
           accounts={writableAccounts}
           selectedIds={[...selectedIds]}

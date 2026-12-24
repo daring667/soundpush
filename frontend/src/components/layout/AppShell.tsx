@@ -1,13 +1,16 @@
 import { t, useTranslation } from '@/i18n'
 import type { ReactNode } from 'react'
 
+import { DevBanner } from './DevBanner'
 import { Sidebar } from './Sidebar'
 import type { ProfileControls } from './Sidebar'
 
 export function AppShell({ children, profile }: { children: ReactNode; profile?: ProfileControls }) {
   useTranslation()
   return (
-    <div className="min-h-dvh bg-bg lg:flex">
+    <div className="flex min-h-dvh flex-col bg-bg">
+      <DevBanner />
+      <div className="flex flex-1 flex-col bg-bg lg:flex-row">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:start-4 focus:top-4 focus:z-50 focus:rounded-control focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-on-accent"
@@ -29,6 +32,7 @@ export function AppShell({ children, profile }: { children: ReactNode; profile?:
       >
         {children}
       </main>
+      </div>
     </div>
   )
 }

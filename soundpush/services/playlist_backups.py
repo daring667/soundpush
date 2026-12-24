@@ -25,6 +25,7 @@ from pathlib import Path
 from ..engine import logs
 from ..engine.config import parse_interval
 from . import limits
+from .features import FeatureFlags
 from .folders import writable_directory
 from .playlists import PlaylistService, provider_label
 
@@ -465,12 +466,13 @@ class PlaylistBackupService:
     """Own scheduled timers and serialize backup reads with engine work."""
 
     def __init__(self, settings, sync_service, bus, store=None, profiles=None, *,
-                 observability=None, user_id=None, user_login=None):
+                 observability=None, user_id=None, user_login=None, features=None):
         self._settings = settings
         self._sync = sync_service
         self._bus = bus
         self._profiles = profiles
         self._observability = observability
+        self._features = features or FeatureFlags()
         self._user_id = user_id
         self._user_login = user_login
         self.store = store or PlaylistBackupStore(settings.data_dir, profiles=profiles)
@@ -516,6 +518,12 @@ class PlaylistBackupService:
             await asyncio.gather(*running, return_exceptions=True)
 
     async def reconcile(self):
+        if not self._features.enabled("playlist_backups"):
+            for account_id in list(self._schedulers):
+                self._schedulers.pop(account_id).cancel()
+                self._scheduler_intervals.pop(account_id, None)
+                self._next_run.pop(account_id, None)
+            return
         jobs = {job.account_id: job for job in self.store.list() if job.enabled}
         wanted = set(jobs) if not self._stopping else set()
         for account_id in list(self._schedulers):
@@ -550,7 +558,7 @@ class PlaylistBackupService:
                     self._set_next_run(account_id, job.interval)
                     due = self._next_run[account_id]
                 await asyncio.sleep(max(0, due - time.time()))
-                if self._stopping:
+                if self._stopping or not self._features.enabled("playlist_backups"):
                     break
                 self.queue(account_id)
                 current = self.store.get(account_id)
@@ -570,7 +578,7 @@ class PlaylistBackupService:
 
     def queue(self, account_id):
         account_id = self._account(account_id)
-        if self._stopping:
+        if self._stopping or not self._features.enabled("playlist_backups"):
             return False
         current = self._runs.get(account_id)
         if current is not None and not current.done():
@@ -638,6 +646,8 @@ class PlaylistBackupService:
             pass
 
     async def _execute(self, account_id):
+        if not self._features.enabled("playlist_backups"):
+            return
         job = self.store.get(account_id)
         if job is None:
             return

@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import useSWR from 'swr'
 
 import { api, ApiError } from '@/api'
 import soundpushMark from '@/assets/brand/soundpush-mark.png'
+import { AppEnvironmentContext, resolveEnvironment } from '@/hooks/useAppEnvironment'
 import { OwnerSignInContext } from '@/hooks/useOwnerSignIn'
 import { t, useTranslation } from '@/i18n'
 import { disableBrowserDataCache } from '@/lib/browserDataCache'
@@ -12,6 +13,7 @@ import { Button } from '../ui/Button'
 import { Spinner } from '../ui/Spinner'
 import { TextField } from '../ui/TextField'
 import { AppShell } from './AppShell'
+import { DevBanner } from './DevBanner'
 
 async function loadSession() {
   const session = await api.profileSession()
@@ -38,6 +40,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
   })
   const [signingOut, setSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState(false)
+  const environment = useMemo(() => resolveEnvironment(session), [session])
 
   async function signOut() {
     setSigningOut(true)
@@ -69,6 +72,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
 
   if (checkSession && !session) {
     return (
+      <AppEnvironmentContext.Provider value={environment}>
       <ProfileFrame>
         {error ? (
           <>
@@ -82,20 +86,29 @@ export function ProfileShell({ children }: { children: ReactNode }) {
           </p>
         )}
       </ProfileFrame>
+      </AppEnvironmentContext.Provider>
     )
   }
 
   const enabled = session?.enabled ?? false
   const multiuser = Boolean(session?.multiuser)
   const user = session?.user ?? null
-  if (enabled && !session?.authenticated) return <SignIn multiuser={multiuser} />
+  if (enabled && !session?.authenticated) {
+    return (
+      <AppEnvironmentContext.Provider value={environment}>
+        <SignIn multiuser={multiuser} />
+      </AppEnvironmentContext.Provider>
+    )
+  }
   return (
-    <OwnerSignInContext.Provider value={{ enabled, multiuser, user, setup }}>
-      <AppShell profile={enabled ? { signOut, signingOut, user, multiuser } : undefined}>
-        {signOutError && <p role="alert" className="mb-4 text-sm text-danger">{t("Could not sign out. Try again.")}</p>}
-        {children}
-      </AppShell>
-    </OwnerSignInContext.Provider>
+    <AppEnvironmentContext.Provider value={environment}>
+      <OwnerSignInContext.Provider value={{ enabled, multiuser, user, setup }}>
+        <AppShell profile={enabled ? { signOut, signingOut, user, multiuser } : undefined}>
+          {signOutError && <p role="alert" className="mb-4 text-sm text-danger">{t("Could not sign out. Try again.")}</p>}
+          {children}
+        </AppShell>
+      </OwnerSignInContext.Provider>
+    </AppEnvironmentContext.Provider>
   )
 }
 
@@ -249,13 +262,16 @@ function SignIn({ multiuser }: { multiuser: boolean }) {
 
 function ProfileFrame({ children }: { children: ReactNode }) {
   return (
-    <main className="grid min-h-dvh place-items-center bg-bg px-4 py-8">
+    <main className="flex min-h-dvh flex-col bg-bg">
+      <DevBanner />
+      <div className="flex flex-1 items-center justify-center px-4 py-8">
       <div className="flex w-full max-w-sm flex-col gap-5 rounded-card border border-border bg-surface p-5 sm:p-7">
         <div className="flex items-center gap-2.5 text-[15px] font-extrabold tracking-tight text-text">
           <img src={soundpushMark} alt="" className="h-7 w-auto" />
           SoundPush
         </div>
         {children}
+      </div>
       </div>
     </main>
   )
