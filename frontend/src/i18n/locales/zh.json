@@ -1738,5 +1738,9 @@
   "⇄ N-WAY": "⇄ N 路",
   "≤{{jobMax}} adds / pass · append-only": "≤{{jobMax}} 添加/传递·仅附加",
   "≤{{jobMax}} adds / pass · removals not mirrored": "≤{{jobMax}} 添加/通过·删除未镜像",
-  "≤{{jobMax}} adds, ≤{{jobMax2}} removals / pass{{removalNote}}": "≤{{jobMax}} 添加，≤{{jobMax2}} 删除 / pass{{removalNote}}"
+  "≤{{jobMax}} adds, ≤{{jobMax2}} removals / pass{{removalNote}}": "≤{{jobMax}} 添加，≤{{jobMax2}} 删除 / pass{{removalNote}}",
+  "Spotify uses a shared Spotify OAuth app configured once by the SoundPush administrator.": "Spotify 使用由 SoundPush 管理员一次性配置的共享 Spotify OAuth 应用。",
+  "Click Connect, then continue to sign in on Spotify in the new tab.": "点击“连接”，然后在新标签页中继续登录 Spotify。",
+  "If the service asks for a browser verification, complete it in Spotify and try again.": "如果服务要求浏览器验证，请在 Spotify 完成验证后重试。",
+  "If the service reports that it isn't configured, ask the administrator to set the server's Spotify client ID and secret.": "如果服务提示尚未配置，请让管理员在服务器上设置 Spotify 客户端 ID 和密钥。"
 }

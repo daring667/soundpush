@@ -17,7 +17,7 @@ import { useFeature } from '@/hooks/useAppEnvironment'
 import { useOwnerSignIn } from '@/hooks/useOwnerSignIn'
 import { useSyncStatus } from '@/hooks/useSyncStatus'
 import { isListedAccount, needsSoundCloudVerification } from '@/lib/accountCapabilities'
-import { closeBlankPopup, preopenSoundCloudWindow } from '@/lib/connectPopup'
+import { autoStartsOAuthRedirect, closeBlankPopup, preopenOAuthWindow } from '@/lib/connectPopup'
 import type { Account } from '@/types'
 
 const ALL_PROVIDERS = [
@@ -135,16 +135,17 @@ export default function Accounts() {
 
   async function addProfile(provider: ServiceId | '') {
     if (!provider || adding) return
-    // SoundCloud redirects to its sign-in page; open the tab inside this click
-    // so popup blockers allow it, then let the wizard navigate it.
-    const popup = preopenSoundCloudWindow(provider)
+    // Redirect providers open their sign-in page in a pre-opened tab from
+    // inside this click so popup blockers allow it, then the wizard navigates it.
+    const popup = preopenOAuthWindow(provider)
     setAdding(true)
     setAddError(null)
     try {
       const account = await api.addAccount(provider, '')
-      if (popup && account.error_code === 'config_missing') closeBlankPopup(popup)
+      const keepPopup = popup && autoStartsOAuthRedirect(account) ? popup : null
+      if (popup && !keepPopup) closeBlankPopup(popup)
       setSetup(account)
-      setSetupPopup(account.error_code === 'config_missing' ? null : popup)
+      setSetupPopup(keepPopup)
       void refresh()
     } catch (err) {
       closeBlankPopup(popup)

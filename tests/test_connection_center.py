@@ -230,26 +230,35 @@ def test_shared_oauth_defaults_apply_to_custom_profiles_without_persisting(tmp_p
         "YTMUSIC_OAUTH_CLIENT_SECRET": "shared-yt-secret",
         "SOUNDCLOUD_CLIENT_ID": "shared-sc-id",
         "SOUNDCLOUD_CLIENT_SECRET": "shared-sc-secret",
+        "SPOTIFY_CLIENT_ID": "shared-sp-id",
+        "SPOTIFY_CLIENT_SECRET": "shared-sp-secret",
         "SPOTIFY_SP_DC": "personal-cookie-must-not-leak",
     }
     settings = SettingsStore(dir=tmp_path, project_env=False)
     profiles = AccountProfileStore(settings, base_environment=base)
     custom_yt = profiles.create("ytmusic", "Second")
     custom_sc = profiles.create("soundcloud", "Third")
+    custom_sp = profiles.create("spotify", "Fourth")
 
     assert profiles.settings_for(custom_yt.id).get("YTMUSIC_OAUTH_CLIENT_ID") == "shared-yt-id"
     assert profiles.settings_for(custom_yt.id).get("YTMUSIC_OAUTH_CLIENT_SECRET") == "shared-yt-secret"
     assert profiles.settings_for(custom_sc.id).get("SOUNDCLOUD_CLIENT_ID") == "shared-sc-id"
     assert profiles.settings_for(custom_sc.id).get("SOUNDCLOUD_CLIENT_SECRET") == "shared-sc-secret"
+    assert profiles.settings_for(custom_sp.id).get("SPOTIFY_CLIENT_ID") == "shared-sp-id"
+    assert profiles.settings_for(custom_sp.id).get("SPOTIFY_CLIENT_SECRET") == "shared-sp-secret"
     yt_env = profiles.environment_snapshot(custom_yt.id)
     assert yt_env["YTMUSIC_OAUTH_CLIENT_ID"] == "shared-yt-id"
     assert yt_env["YTMUSIC_OAUTH_CLIENT_SECRET"] == "shared-yt-secret"
     sc_env = profiles.environment_snapshot(custom_sc.id)
     assert sc_env["SOUNDCLOUD_CLIENT_ID"] == "shared-sc-id"
     assert sc_env["SOUNDCLOUD_CLIENT_SECRET"] == "shared-sc-secret"
+    sp_env = profiles.environment_snapshot(custom_sp.id)
+    assert sp_env["SPOTIFY_CLIENT_ID"] == "shared-sp-id"
+    assert sp_env["SPOTIFY_CLIENT_SECRET"] == "shared-sp-secret"
     assert "SPOTIFY_SP_DC" not in yt_env and "SPOTIFY_SP_DC" not in sc_env
+    assert "SPOTIFY_SP_DC" not in sp_env
 
-    for profile in (custom_yt, custom_sc):
+    for profile in (custom_yt, custom_sc, custom_sp):
         saved = SettingsStore(dir=profiles.profile_dir(profile.id), project_env=False).load()
         assert "shared-" not in json.dumps(saved)
 
@@ -274,16 +283,21 @@ def test_accounts_api_hides_server_managed_fields_and_secrets(tmp_path, monkeypa
     monkeypatch.setenv("YTMUSIC_OAUTH_CLIENT_SECRET", "shared-yt-secret")
     monkeypatch.setenv("SOUNDCLOUD_CLIENT_ID", "shared-sc-id")
     monkeypatch.setenv("SOUNDCLOUD_CLIENT_SECRET", "shared-sc-secret")
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "shared-sp-id")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "shared-sp-secret")
     with TestClient(create_app(settings=SettingsStore(dir=tmp_path, project_env=False))) as client:
         response = client.get("/api/accounts")
         assert response.status_code == 200
         rows = {row["provider"]: row for row in response.json() if row.get("is_default")}
         assert "shared-yt-secret" not in response.text
         assert "shared-sc-secret" not in response.text
-        for provider in ("ytmusic", "soundcloud"):
+        assert "shared-sp-secret" not in response.text
+        for provider in ("ytmusic", "soundcloud", "spotify"):
             keys = {field["key"] for field in rows[provider]["fields"]}
             assert not any(key.endswith(("CLIENT_ID", "CLIENT_SECRET")) and
-                           ("YTMUSIC" in key or "SOUNDCLOUD" in key) for key in keys)
+                           any(name in key for name in ("YTMUSIC", "SOUNDCLOUD", "SPOTIFY"))
+                           for key in keys)
+        assert rows["spotify"]["auth_kind"] == "oauth_redirect"
 
 
 def test_soundcloud_verification_and_redirect_errors_are_typed(tmp_path, monkeypatch):

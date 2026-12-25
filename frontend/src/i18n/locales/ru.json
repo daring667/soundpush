@@ -1808,5 +1808,9 @@
   "⇄ N-WAY": "⇄ N-WAY",
   "≤{{jobMax}} adds / pass · append-only": "≤{{jobMax}} добавл. / проход · только добавление",
   "≤{{jobMax}} adds / pass · removals not mirrored": "≤{{jobMax}} добавл. / проход · без удалений",
-  "≤{{jobMax}} adds, ≤{{jobMax2}} removals / pass{{removalNote}}": "≤{{jobMax}} добавл., ≤{{jobMax2}} удал. / проход{{removalNote}}"
+  "≤{{jobMax}} adds, ≤{{jobMax2}} removals / pass{{removalNote}}": "≤{{jobMax}} добавл., ≤{{jobMax2}} удал. / проход{{removalNote}}",
+  "Spotify uses a shared Spotify OAuth app configured once by the SoundPush administrator.": "Spotify использует общее OAuth-приложение, один раз настроенное администратором SoundPush.",
+  "Click Connect, then continue to sign in on Spotify in the new tab.": "Нажмите «Подключить», затем войдите в Spotify в новой вкладке.",
+  "If the service asks for a browser verification, complete it in Spotify and try again.": "Если сервис запросил проверку в браузере, пройдите её в Spotify и попробуйте снова.",
+  "If the service reports that it isn't configured, ask the administrator to set the server's Spotify client ID and secret.": "Если сервис сообщает, что не настроен, попросите администратора задать client ID и секрет Spotify на сервере."
 }

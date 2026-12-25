@@ -5,7 +5,7 @@ import { LuTrash2 } from 'react-icons/lu'
 import { api, ApiError, errorMessage } from '@/api'
 import { capabilitiesOf } from '@/lib/accountCapabilities'
 import { cn } from '@/lib/cn'
-import { closeBlankPopup, preopenSoundCloudWindow } from '@/lib/connectPopup'
+import { autoStartsOAuthRedirect, closeBlankPopup, preopenOAuthWindow } from '@/lib/connectPopup'
 import { serviceLogoId, tagDot, tagText } from '@/lib/constants'
 import type { Account, AuthKind } from '@/types'
 
@@ -126,10 +126,8 @@ export function AccountCard({ account, updating, onChanged }: {
   }
 
   function openWizard() {
-    const autoStartsOAuth = !activeConnection && account.provider === 'soundcloud'
-      && account.auth_kind === 'oauth_redirect' && !account.browser_mode
-      && account.error_code !== 'config_missing'
-    setWizardPopup(autoStartsOAuth ? preopenSoundCloudWindow(account.provider) : null)
+    const autoStartsOAuth = !activeConnection && autoStartsOAuthRedirect(account)
+    setWizardPopup(autoStartsOAuth ? preopenOAuthWindow(account.provider) : null)
     setWizardOpen(true)
   }
 
