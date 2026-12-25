@@ -392,6 +392,7 @@ export function ConnectWizardModal({ account, open, preopenedWindow, onClose, on
     : account.provider === 'listenbrainz' ? t("Read loved recordings and playlists by username; add a user token to receive them.")
     : account.playlist_browser ? t("Connect your account or open a public playlist")
     : account.provider === 'qqmusic' ? t("Connect with a QQ Music API key")
+    : soundCloudBrowserPrimary ? t("Browser session")
     : isDirectServer ? t("Connect directly to your server")
     : AUTH_KIND_TITLES[account.auth_kind]
   const usesLastfmApp = isLastfm && !account.fields.some((field) => field.key === 'LASTFM_API_KEY')

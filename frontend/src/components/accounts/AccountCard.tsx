@@ -6,6 +6,7 @@ import { api, ApiError, errorMessage } from '@/api'
 import { capabilitiesOf } from '@/lib/accountCapabilities'
 import { cn } from '@/lib/cn'
 import { autoStartsOAuthRedirect, closeBlankPopup, preopenOAuthWindow } from '@/lib/connectPopup'
+import { isSoundcloudBrowserPrimary } from '@/lib/soundcloudBrowser'
 import { serviceLogoId, tagDot, tagText } from '@/lib/constants'
 import type { Account, AuthKind } from '@/types'
 
@@ -81,6 +82,7 @@ export function AccountCard({ account, updating, onChanged }: {
   const capabilities = capabilitiesOf(account)
   const catalogOnly = capabilities.public_playlist_read && !capabilities.library_read
   const logoId = serviceLogoId(account.provider)
+  const soundcloudBrowserPrimary = account.provider === 'soundcloud' && isSoundcloudBrowserPrimary(account)
 
   async function disconnect() {
     setDisconnecting(true)
@@ -156,6 +158,7 @@ export function AccountCard({ account, updating, onChanged }: {
             : account.provider === 'subsonic' ? t("Password")
             : account.provider === 'mopidy' || account.provider === 'lyrion' ? t("Server URL")
             : account.playlist_browser?.active ? AUTH_KIND_LABELS.token_paste
+            : soundcloudBrowserPrimary ? AUTH_KIND_LABELS.token_paste
             : AUTH_KIND_LABELS[account.auth_kind]
         }</span>
         {updating ? (
@@ -215,7 +218,8 @@ export function AccountCard({ account, updating, onChanged }: {
         </p>
       )}
 
-      {account.detail && account.state !== 'connected' && account.state !== 'error' && (
+      {account.detail && account.state !== 'connected' && account.state !== 'error'
+        && !(soundcloudBrowserPrimary && account.error_code === 'config_missing') && (
         <p className="text-xs leading-relaxed text-text-3">{account.detail}</p>
       )}
 
