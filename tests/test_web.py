@@ -563,6 +563,32 @@ def test_spotify_shared_env_app_is_used_without_an_explicit_mode(tmp_path, monke
     assert spotify["fields"] == []
 
 
+def test_oauth_status_page_is_branded_escapes_detail_and_closes_popup(tmp_path):
+    from types import SimpleNamespace
+
+    from soundpush.services.accounts.base import ConnStatus
+    from soundpush.web.routers import accounts as accounts_router
+
+    profile = SimpleNamespace(provider="spotify", label="Family")
+    connected = accounts_router._status_page(profile, ConnStatus("connected", "authorized")).body.decode()
+    assert 'data-state="connected"' in connected
+    assert "Аккаунт Spotify · Family подключён" in connected
+    assert "../../oauth/status.js" in connected
+
+    failed = accounts_router._status_page(profile, ConnStatus(
+        "error", "bad <script>alert(1)</script>", error_code="access_denied", error_id="err1",
+    )).body.decode()
+    assert 'data-state="error"' in failed
+    assert "bad <script>" not in failed and "bad &lt;script&gt;" in failed
+    assert "access_denied" in failed and "err1" in failed
+
+    with TestClient(_app(tmp_path), base_url="http://127.0.0.1:8888") as client:
+        script = client.get("/oauth/status.js")
+        assert script.status_code == 200
+        assert "javascript" in script.headers["content-type"]
+        assert "window.close()" in script.text
+
+
 def test_oauth_redirect_accepts_https_public_url_behind_a_tls_proxy(tmp_path, monkeypatch):
     from urllib.parse import urlsplit
 
