@@ -14,8 +14,8 @@ from ...soundcloud import (
 )
 from ...soundcloud_renewal import parse_page_request
 from ...soundcloud_web import (
-    BROWSER_SESSION_LOCK, WEB_SESSION_FILENAME, BrowserVerificationRequired, SoundCloudWeb, browser_mode,
-    parse_browser_request,
+    BROWSER_SESSION_LOCK, WEB_SESSION_FILENAME, BrowserVerificationRequired, SoundCloudRequestError,
+    SoundCloudWeb, browser_mode, parse_browser_request,
 )
 from .base import ConnStatus, Connector, ConnectorError
 
@@ -68,10 +68,41 @@ class SoundCloudConnector(Connector):
             "browser_session_updated_at": captured_at if type(captured_at) in (int, float) and 0 < captured_at < 1e12 else None,
         }
 
-    def enable_browser(self, raw, page_request=""):
+    @staticmethod
+    def _parse_browser_session(raw, page_request=""):
         try:
             session = parse_browser_request(raw)
-            session["renewal_cookies"] = parse_page_request(page_request)
+        except SoundCloudRequestError:
+            raise
+        except ValueError as exc:
+            raise SoundCloudRequestError(str(exc), "request_invalid") from None
+        renewal = session.pop("renewal_cookies", None)
+        if page_request:
+            try:
+                session["renewal_cookies"] = parse_page_request(page_request)
+            except SoundCloudRequestError:
+                raise
+            except ValueError as exc:
+                raise SoundCloudRequestError(str(exc), "page_missing") from None
+        elif renewal:
+            session["renewal_cookies"] = renewal
+        else:
+            try:
+                session["renewal_cookies"] = parse_page_request("")
+            except SoundCloudRequestError:
+                raise
+            except ValueError as exc:
+                raise SoundCloudRequestError(
+                    "The SoundCloud request has no cookies for https://soundcloud.com/you/sets. "
+                    "Copy both SoundCloud requests together (library and playlist page) "
+                    "or paste the playlist page request separately.",
+                    "page_missing",
+                ) from None
+        return session
+
+    def enable_browser(self, raw, page_request=""):
+        try:
+            session = self._parse_browser_session(raw, page_request)
             profile = SoundCloudWeb(session).profile()
             user_id = str(profile["id"])
             with BROWSER_SESSION_LOCK:
@@ -86,15 +117,38 @@ class SoundCloudConnector(Connector):
         except BrowserVerificationRequired as exc:
             return ConnStatus("error", str(exc), error_code="provider_verification_required")
         except SoundCloudTransient as exc:
-            return ConnStatus(
-                "error", str(exc),
-                error_code="rate_limited" if getattr(exc, "retry_after", None) else "provider_unavailable",
-            )
+            return ConnStatus("error", str(exc), error_code=self._transient_code(exc))
+        except SoundCloudRequestError as exc:
+            return ConnStatus("error", str(exc), error_code=exc.error_code)
         except (SoundCloudError, ValueError) as exc:
             return ConnStatus("error", str(exc), error_code="access_denied")
         except OSError:
             return ConnStatus("error", "Could not save the SoundCloud browser session", error_code="internal")
         return self._web_status(profile)
+
+    def validate_browser(self, raw, page_request=""):
+        try:
+            session = self._parse_browser_session(raw, page_request)
+            profile = SoundCloudWeb(session).profile()
+        except BrowserVerificationRequired as exc:
+            return ConnStatus("error", str(exc), error_code="provider_verification_required")
+        except SoundCloudTransient as exc:
+            return ConnStatus("error", str(exc), error_code=self._transient_code(exc))
+        except SoundCloudRequestError as exc:
+            return ConnStatus("error", str(exc), error_code=exc.error_code)
+        except SoundCloudAuthError as exc:
+            return ConnStatus("error", str(exc), error_code="access_denied")
+        except SoundCloudError as exc:
+            return ConnStatus("error", str(exc), error_code="access_denied")
+        except ValueError as exc:
+            return ConnStatus("error", str(exc), error_code="request_invalid")
+        except OSError:
+            return ConnStatus("error", "Could not validate the SoundCloud browser session", error_code="internal")
+        username = profile.get("username") if isinstance(profile, dict) else None
+        if not username:
+            return ConnStatus("error", "SoundCloud returned no account profile",
+                              error_code="provider_unavailable")
+        return ConnStatus("connected", str(username))
 
     def _clear_browser(self):
         with BROWSER_SESSION_LOCK:

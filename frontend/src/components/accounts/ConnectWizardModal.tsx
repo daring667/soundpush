@@ -9,6 +9,7 @@ import { hasHeaderPasteFields, parseHeaderPaste } from '@/lib/headerPaste'
 import { linkify } from '@/lib/linkify'
 import { detectSpotifyGuideBrowser, isHandheldDevice } from '@/lib/spotifyConnect'
 import type { SpotifyGuideBrowser } from '@/lib/spotifyConnect'
+import { canSwitchSoundcloudToOAuth, isSoundcloudBrowserPrimary, soundcloudBrowserErrorKind } from '@/lib/soundcloudBrowser'
 import type { Account, AccountField, AccountState, ConnectionAttempt, ConnectionAttemptState, PollResponse } from '@/types'
 
 import { Button } from '../ui/Button'
@@ -222,7 +223,7 @@ function connectGuides(): Record<string, ConnectGuideContent> { return {
       <>{t("After approving access, SoundPush checks that your library is readable and marks the account connected.")}</>,
       <>{t("If the service asks for a browser verification, complete it in SoundCloud and try again.")}</>,
     ],
-    note: t("On a computer you can also use the no-quota fallback below with headers copied from your signed-in SoundCloud web player; on a phone prefer the sign-in link."),
+    note: t("On a computer you can also connect with a SoundCloud browser session using requests copied from your signed-in web player."),
   },
   lastfm: {
     intro: t("Reads your listening history. Authorize it to read a private profile and love tracks."),
@@ -385,6 +386,7 @@ export function ConnectWizardModal({ account, open, preopenedWindow, onClose, on
   const [lastfmMode, setLastfmMode] = useState<'api' | 'public'>('api')
   const isLastfm = account.provider === 'lastfm'
   const isSoundCloud = account.provider === 'soundcloud'
+  const soundCloudBrowserPrimary = isSoundCloud && isSoundcloudBrowserPrimary(account)
   const isDirectServer = ['emby', 'plex', 'mopidy', 'lyrion'].includes(account.provider)
   const description = isLastfm ? t("Choose what to connect")
     : account.provider === 'listenbrainz' ? t("Read loved recordings and playlists by username; add a user token to receive them.")
@@ -945,12 +947,7 @@ export function ConnectWizardModal({ account, open, preopenedWindow, onClose, on
               </>
             )}
 
-            {isSoundCloud && (
-              <NoQuotaModeSection account={account} onChanged={onChanged}
-                onConnected={() => setShowSuccess(true)} />
-            )}
-
-            {!isLastfm && !(isSoundCloud && account.browser_mode) && account.auth_kind === 'oauth_redirect' &&
+            {!isLastfm && !soundCloudBrowserPrimary && account.auth_kind === 'oauth_redirect' &&
               (attempt ? (
                 <ConnectionAttemptPanel attempt={attempt} remainingSeconds={remainingSeconds}
                   error={error} errorCode={errorCode} errorId={errorId}
@@ -967,6 +964,11 @@ export function ConnectWizardModal({ account, open, preopenedWindow, onClose, on
                   submitLabel={setupAccount.fields.length === 0 ? t("Connect") : t("Save and continue")}
                 />
               ))}
+
+            {isSoundCloud && (
+              <SoundCloudBrowserSection account={account} browserPrimary={soundCloudBrowserPrimary}
+                onChanged={onChanged} onConnected={() => setShowSuccess(true)} />
+            )}
 
             {account.auth_kind === 'oauth_device' &&
               (attempt ? (
@@ -1500,13 +1502,11 @@ function NoQuotaModeSection({ account, onChanged, onConnected }: {
   onConnected?: () => void
 }) {
   useTranslation()
-  const soundcloud = account.provider === 'soundcloud'
   const lastfm = account.provider === 'lastfm'
   const qqmusic = account.provider === 'qqmusic'
-  const selected = soundcloud || lastfm || qqmusic ? Boolean(account.browser_mode) : account.detail === YTMUSIC_BROWSER_MODE_DETAIL
-  const active = selected && account.state === 'connected' && (!soundcloud || account.browser_renewable !== false)
+  const selected = lastfm || qqmusic ? Boolean(account.browser_mode) : account.detail === YTMUSIC_BROWSER_MODE_DETAIL
+  const active = selected && account.state === 'connected'
   const [headers, setHeaders] = useState('')
-  const [pageRequest, setPageRequest] = useState('')
   const [playlistLink, setPlaylistLink] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1515,7 +1515,6 @@ function NoQuotaModeSection({ account, onChanged, onConnected }: {
   // itself flips, whichever side triggered it.
   useEffect(() => {
     setHeaders('')
-    setPageRequest('')
     setPlaylistLink('')
     setError(null)
   }, [active])
@@ -1524,8 +1523,7 @@ function NoQuotaModeSection({ account, onChanged, onConnected }: {
     setSaving(true)
     setError(null)
     try {
-      const res = await (qqmusic ? api.enableQQMusicBrowserMode(account.id, playlistLink) : soundcloud
-        ? api.enableSoundcloudBrowserMode(account.id, headers, pageRequest)
+      const res = await (qqmusic ? api.enableQQMusicBrowserMode(account.id, playlistLink)
         : lastfm ? api.enableLastfmBrowserMode(account.id, headers) : api.enableYtmusicBrowserMode(account.id, headers))
       if (res.state === 'connected') (onConnected ?? onChanged)()
       else setError(res.detail || (qqmusic ? t("Could not enable no-quota mode.")
@@ -1542,7 +1540,7 @@ function NoQuotaModeSection({ account, onChanged, onConnected }: {
     setError(null)
     try {
       const disableMode = qqmusic ? api.disableQQMusicBrowserMode : lastfm ? api.disableLastfmBrowserMode
-        : soundcloud ? api.disableSoundcloudBrowserMode : api.disableYtmusicBrowserMode
+        : api.disableYtmusicBrowserMode
       await disableMode(account.id)
       onChanged()
     } catch (err) {
@@ -1553,7 +1551,7 @@ function NoQuotaModeSection({ account, onChanged, onConnected }: {
   }
 
   return (
-    <details open={soundcloud && selected ? true : undefined} className="group rounded-control border border-border bg-surface-2/40">
+    <details className="group rounded-control border border-border bg-surface-2/40">
       <summary className="flex cursor-pointer select-none items-center gap-2 px-3.5 py-2.5 text-sm font-medium text-text-2">
         <LuInfinity className="size-4 shrink-0 text-text-3" aria-hidden="true" />
         {t("No-quota mode")}
@@ -1573,16 +1571,14 @@ function NoQuotaModeSection({ account, onChanged, onConnected }: {
             ? t("Use the QQ Music web player to read public playlists without a developer key.")
             : lastfm
             ? t("Use your Last.fm browser session without an API key. SoundPush can read your history and love or unlove tracks. Paste fresh headers when the session expires.")
-            : soundcloud
-            ? t("Use your SoundCloud browser session without a developer API key. Paste a fresh request if the session expires.")
             : t("Routes reads and writes through your YT Music browser session instead of the Data API, so large syncs aren't capped by its daily quota. Each pass refreshes the session, so a paste keeps working on its own — you'll only be asked for fresh headers if syncs stop running for several days.")}
         </p>
 
-        {((soundcloud || lastfm)
+        {(lastfm
           ? selected && (account.state === 'expired' || account.state === 'error')
           : account.state === 'expired') && (
           <p className="text-xs leading-relaxed text-warning">
-            {(soundcloud || lastfm) && account.detail
+            {lastfm && account.detail
               ? account.detail
               : t("The pasted session expired — no-quota mode stays selected, it just needs fresh headers below.")}
           </p>
@@ -1596,14 +1592,7 @@ function NoQuotaModeSection({ account, onChanged, onConnected }: {
             {t("No-quota mode is on.")}
           </p>
         )}
-        {soundcloud && (
-          <>
-            <LinkButton href="https://soundcloud.com/you/sets" target="_blank" rel="noopener noreferrer"
-              size="sm" variant="secondary" className="w-fit">{t('Open SoundCloud')}</LinkButton>
-            <p className="text-xs text-text-2">{t('Complete any verification in SoundCloud, then paste fresh requests here.')}</p>
-          </>
-        )}
-        {active && !soundcloud ? null : qqmusic ? (
+        {!active && (qqmusic ? (
           <>
             <p className="text-xs text-text-2">
               <Trans i18nKey={"Open a public playlist in <link1>QQ Music</link1>, copy its address, and paste it below to check the connection."}
@@ -1617,11 +1606,11 @@ function NoQuotaModeSection({ account, onChanged, onConnected }: {
         ) : (
           <>
             <ol className="flex list-decimal flex-col gap-1.5 ps-5 text-[13px] leading-relaxed text-text-2 marker:font-mono marker:text-xs marker:text-text-3">
-              {!soundcloud && <li className="ps-1">
+              <li className="ps-1">
                 <Trans i18nKey={"Open <link1/> and sign in."} components={{ link1: lastfm
                   ? <GuideLink href="https://www.last.fm/home">last.fm/home</GuideLink>
                   : <GuideLink href="https://music.youtube.com">music.youtube.com</GuideLink> }} />
-              </li>}
+              </li>
               <li className="ps-1">
                 <Trans i18nKey={"Open your browser's dev tools (<code1/>) and pick the <strong2>Network</strong2> tab."} components={{ code1: <Code>F12</Code>, strong2: <strong /> }} />
               </li>
@@ -1629,15 +1618,6 @@ function NoQuotaModeSection({ account, onChanged, onConnected }: {
                 <li className="ps-1">
                   <Trans i18nKey={"Reload the page. Right-click the <code1/> document request and choose Copy as cURL (bash), or copy its request headers. Paste the result below."} components={{ code1: <Code>home</Code> }} />
                 </li>
-              ) : soundcloud ? (
-                <>
-                  <li className="ps-1">
-                    <Trans i18nKey={"Reload the page, then right-click <code1/> and choose Copy as cURL (bash). Paste the request below."} components={{ code1: <Code>/me/library/all</Code> }} />
-                  </li>
-                  <li className="ps-1">
-                    <Trans i18nKey={"Filter Network for <code1/>. Copy the <code2/> page request as cURL (bash) and paste it into SoundCloud playlist page request."} components={{ code1: <Code>you/sets</Code>, code2: <Code>soundcloud.com/you/sets</Code> }} />
-                  </li>
-                </>
               ) : (
                 <>
                   <li className="ps-1">
@@ -1652,33 +1632,338 @@ function NoQuotaModeSection({ account, onChanged, onConnected }: {
             <textarea
               value={headers}
               onChange={(e) => setHeaders(e.target.value)}
-              placeholder={lastfm || soundcloud ? undefined : t("authority: music.youtube.com\ncookie: …\nauthorization: SAPISIDHASH …")}
+              placeholder={lastfm ? undefined : t("authority: music.youtube.com\ncookie: …\nauthorization: SAPISIDHASH …")}
               rows={4}
               aria-label={t("Raw request headers")}
               className="w-full resize-y rounded-control border border-border-strong bg-field px-3 py-2 font-mono text-xs text-text placeholder:text-text-3 focus:border-accent focus:outline-none"
             />
-            {soundcloud && (
-              <label className="flex flex-col gap-1.5 text-xs text-text-2">
-                {t("SoundCloud playlist page request")}
-                <textarea
-                  value={pageRequest}
-                  onChange={(event) => setPageRequest(event.target.value)}
-                  rows={3}
-                  className="w-full resize-y rounded-control border border-border-strong bg-field px-3 py-2 font-mono text-xs text-text focus:border-accent focus:outline-none"
-                />
-              </label>
-            )}
             <Button size="sm" onClick={() => void enable()} loading={saving}
-              disabled={!headers.trim() || (soundcloud && !pageRequest.trim())} className="w-fit">
-              {soundcloud && selected ? t('Refresh browser session') : t("Enable no-quota mode")}
+              disabled={!headers.trim()} className="w-fit">
+              {t("Enable no-quota mode")}
             </Button>
           </>
-        )}
+        ))}
         {selected && (
           <Button variant="secondary" size="sm" onClick={() => void disable()} loading={saving} className="w-fit">
             {lastfm || qqmusic ? t("Switch back to API access") : t("Switch back to OAuth")}
           </Button>
         )}
+      </div>
+    </details>
+  )
+}
+
+type SoundcloudValidation =
+  | { status: 'idle' }
+  | { status: 'validating' }
+  | { status: 'connected'; username: string | null }
+  | { status: 'error'; code: string | null; detail: string | null }
+
+const SOUNDCLOUD_VALIDATE_DEBOUNCE_MS = 700
+
+function soundcloudBrowserErrorText(code: string | null | undefined, detail?: string | null): string {
+  switch (soundcloudBrowserErrorKind(code)) {
+    case 'request_missing':
+      return t("The /me/library/all request wasn't found. Open soundcloud.com/you/sets, reload the page, and copy the /me/library/all request from Network.")
+    case 'page_missing':
+      return t("No cookies from the soundcloud.com/you/sets page were found for automatic renewal. Copy the page request too.")
+    case 'request_invalid':
+      return t("Couldn't parse the request. Copy it as cURL (bash) from Network.")
+    case 'provider_verification_required':
+      return t("SoundCloud asked for a browser verification. Complete it on soundcloud.com and paste fresh requests.")
+    default:
+      return (code ? CONNECTION_ERROR_MESSAGES[code] : undefined)
+        || detail
+        || t("Could not connect with those values. Double-check them and try again.")
+  }
+}
+
+function SoundcloudMobileNotice() {
+  useTranslation()
+  const [pageUrl] = useState(() => (typeof window === 'undefined' ? '' : window.location.href))
+  return (
+    <div className="rounded-control border border-border bg-surface-2/40 px-3.5 py-3">
+      <p className="text-sm font-semibold text-text">{t("Connect SoundCloud on a computer")}</p>
+      <p className="mt-1 text-[13px] leading-relaxed text-text-2">
+        {t("SoundCloud browser requests can only be copied from a computer's browser developer tools. Open SoundPush on your computer to connect SoundCloud.")}
+      </p>
+      <div className="mt-2.5">
+        <CopyButton value={pageUrl} label={t("Copy page link")} />
+      </div>
+    </div>
+  )
+}
+
+function SoundcloudBrowserHints() {
+  useTranslation()
+  const [browser, setBrowser] = useState<SpotifyGuideBrowser>(() => detectSpotifyGuideBrowser())
+  const tabs: { id: SpotifyGuideBrowser; label: string }[] = [
+    { id: 'chromium', label: t("Chrome / Edge") },
+    { id: 'firefox', label: t("Firefox") },
+    { id: 'safari', label: t("Safari") },
+  ]
+  return (
+    <details className="group rounded-control border border-border bg-surface-2/40">
+      <summary className="flex cursor-pointer select-none items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-text-2">
+        <LuCircleHelp className="size-4 shrink-0 text-text-3" aria-hidden="true" />
+        {t("Where to find the requests")}
+        <LuChevronDown
+          className="ms-auto size-4 shrink-0 text-text-3 transition-transform duration-fast group-open:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
+      <div className="flex flex-col gap-2.5 border-t border-border px-3.5 py-3 text-[13px] leading-relaxed text-text-2">
+        <div role="tablist" aria-label={t("Choose your browser")} className="flex flex-wrap gap-1.5">
+          {tabs.map((tab) => (
+            <Button key={tab.id} type="button" role="tab" size="sm"
+              variant={browser === tab.id ? 'primary' : 'secondary'}
+              aria-selected={browser === tab.id}
+              onClick={() => setBrowser(tab.id)}>
+              {tab.label}
+            </Button>
+          ))}
+        </div>
+        <ol className="flex list-decimal flex-col gap-1.5 ps-5 marker:font-mono marker:text-xs marker:text-text-3">
+          {browser === 'safari' && (
+            <li className="ps-1">
+              <Trans i18nKey={"In Safari, turn on <strong1>Show features for web developers</strong1> in Settings → Advanced first."}
+                components={{ strong1: <strong /> }} />
+            </li>
+          )}
+          <li className="ps-1">
+            <Trans i18nKey={"Open your browser's dev tools (<code1/>) and pick the <strong2>Network</strong2> tab."}
+              components={{ code1: <Code>F12</Code>, strong2: <strong /> }} />
+          </li>
+          <li className="ps-1">{t("Right-click a request and choose Copy → Copy as cURL (bash).")}</li>
+        </ol>
+      </div>
+    </details>
+  )
+}
+
+function SoundCloudBrowserSection({ account, browserPrimary, onChanged, onConnected }: {
+  account: Account
+  browserPrimary: boolean
+  onChanged: () => void
+  onConnected?: () => void
+}) {
+  useTranslation()
+  const handheld = useMemo(() => isHandheldDevice(), [])
+  const selected = Boolean(account.browser_mode)
+  const active = selected && account.state === 'connected' && account.browser_renewable !== false
+  const [headers, setHeaders] = useState('')
+  const [validation, setValidation] = useState<SoundcloudValidation>({ status: 'idle' })
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null)
+
+  // Fresh paste box and no stale error/validation every time the on/off state
+  // flips, whichever side triggered it. Reopening the wizard unmounts this.
+  useEffect(() => {
+    setHeaders('')
+    setError(null)
+    setPasteNotice(null)
+  }, [active])
+
+  // Live-validate the pasted requests after a short debounce. Any edit resets
+  // the previous outcome immediately and cancels an in-flight check.
+  useEffect(() => {
+    if (!headers.trim()) {
+      setValidation({ status: 'idle' })
+      return
+    }
+    setValidation({ status: 'validating' })
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const res = await api.validateSoundcloudBrowserMode(account.id, headers)
+          if (cancelled) return
+          if (res.state === 'connected') setValidation({ status: 'connected', username: res.username })
+          else setValidation({ status: 'error', code: res.error_code, detail: res.detail })
+        } catch (err) {
+          if (cancelled) return
+          setValidation({
+            status: 'error',
+            code: err instanceof ApiError ? err.errorCode ?? null : null,
+            detail: errorMessage(err),
+          })
+        }
+      })()
+    }, SOUNDCLOUD_VALIDATE_DEBOUNCE_MS)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [headers, account.id])
+
+  async function pasteFromClipboard() {
+    setPasteNotice(null)
+    try {
+      const text = await navigator.clipboard.readText()
+      if (!text.trim()) {
+        setPasteNotice(t("Clipboard is empty."))
+        return
+      }
+      setHeaders(text.trim())
+    } catch {
+      setPasteNotice(t("Couldn't read the clipboard. Paste with Ctrl/⌘+V instead."))
+    }
+  }
+
+  async function connect() {
+    setSaving(true)
+    setError(null)
+    try {
+      const res = await api.enableSoundcloudBrowserMode(account.id, headers)
+      if (res.state === 'connected') (onConnected ?? onChanged)()
+      else setError(soundcloudBrowserErrorText(res.error_code, res.detail))
+    } catch (err) {
+      setError(soundcloudBrowserErrorText(
+        err instanceof ApiError ? err.errorCode ?? null : null,
+        errorMessage(err),
+      ))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function disable() {
+    setSaving(true)
+    setError(null)
+    try {
+      await api.disableSoundcloudBrowserMode(account.id)
+      onChanged()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (handheld && browserPrimary) return <SoundcloudMobileNotice />
+
+  const canConnect = Boolean(headers.trim()) && validation.status === 'connected'
+  const warning = selected && (account.browser_renewable === false || account.state === 'expired' || account.state === 'error')
+
+  return (
+    <details open={browserPrimary || undefined} className="group rounded-control border border-border bg-surface-2/40">
+      <summary className="flex cursor-pointer select-none items-center gap-2 px-3.5 py-2.5 text-sm font-medium text-text-2">
+        <LuInfinity className="size-4 shrink-0 text-text-3" aria-hidden="true" />
+        {t("SoundCloud browser sign-in")}
+        {active && (
+          <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-success-soft px-2 text-[10.5px] font-semibold text-success">
+            {t("On")}
+          </span>
+        )}
+        <LuChevronDown
+          className="ms-auto size-4 shrink-0 text-text-3 transition-transform duration-fast group-open:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
+      <div className="flex flex-col gap-3 border-t border-border px-3.5 py-3">
+        <p className="text-xs leading-relaxed text-text-3">
+          {t("Use your signed-in SoundCloud browser session without a developer API key. Copy one or both requests below; SoundPush checks them before connecting.")}
+        </p>
+
+        {warning && (
+          <p className="text-xs leading-relaxed text-warning">
+            {account.detail || t("The SoundCloud browser session expired or can't renew automatically. Paste fresh requests below to renew it.")}
+          </p>
+        )}
+
+        {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+
+        {active && (
+          <p className="flex items-center gap-1.5 text-xs text-success">
+            <LuCheck className="size-3.5 shrink-0" aria-hidden="true" />
+            {t("Browser session is active.")}
+          </p>
+        )}
+
+        <LinkButton href="https://soundcloud.com/you/sets" target="_blank" rel="noopener noreferrer"
+          size="sm" variant="secondary" className="w-fit">{t('Open SoundCloud')}</LinkButton>
+
+        <ol className="flex list-decimal flex-col gap-1.5 ps-5 text-[13px] leading-relaxed text-text-2 marker:font-mono marker:text-xs marker:text-text-3">
+          <li className="ps-1">
+            <Trans i18nKey={"Open <link1>soundcloud.com/you/sets</link1>, open your browser's dev tools (<code2/>), and pick the <strong3>Network</strong3> tab."}
+              components={{ link1: <GuideLink href="https://soundcloud.com/you/sets" />, code2: <Code>F12</Code>, strong3: <strong /> }} />
+          </li>
+          <li className="ps-1">
+            <Trans i18nKey={"Reload the page. Right-click the <code1>/me/library/all</code1> request and choose <strong2>Copy → Copy as cURL (bash)</strong2>."}
+              components={{ code1: <Code>/me/library/all</Code>, strong2: <strong /> }} />
+          </li>
+          <li className="ps-1">
+            <Trans i18nKey={"Right-click the <code1>you/sets</code1> document request and copy it as cURL (bash) too, or select both requests and choose <strong2>Copy all as cURL (bash)</strong2>."}
+              components={{ code1: <Code>you/sets</Code>, strong2: <strong /> }} />
+          </li>
+          <li className="ps-1">
+            {t("Paste one or both copied requests below. SoundPush checks them automatically before connecting.")}
+          </li>
+        </ol>
+
+        <SoundcloudBrowserHints />
+
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="soundcloud-browser-requests" className="text-xs font-semibold text-text-2">
+              {t("SoundCloud requests")}
+            </label>
+            <Button type="button" variant="ghost" size="sm"
+              icon={<LuClipboardPaste className="size-3.5" aria-hidden="true" />}
+              onClick={() => void pasteFromClipboard()}>
+              {t("Paste from clipboard")}
+            </Button>
+          </div>
+          <textarea
+            id="soundcloud-browser-requests"
+            value={headers}
+            onChange={(event) => {
+              setPasteNotice(null)
+              setHeaders(event.target.value)
+            }}
+            placeholder={t("curl 'https://api-v2.soundcloud.com/me/library/all?…' -H 'authorization: OAuth …'\ncurl 'https://soundcloud.com/you/sets' -b '…'")}
+            rows={6}
+            autoComplete="off"
+            spellCheck={false}
+            dir="ltr"
+            aria-label={t("SoundCloud requests")}
+            className="w-full resize-y rounded-control border border-border-strong bg-field px-3 py-2 font-mono text-xs text-text placeholder:text-text-3 focus:border-accent focus:outline-none"
+          />
+          {pasteNotice && <p role="alert" className="text-xs text-danger">{pasteNotice}</p>}
+          {validation.status === 'validating' && (
+            <p role="status" className="flex items-center gap-1.5 text-xs text-text-3">
+              <Spinner className="size-3.5 shrink-0" />
+              {t("Checking…")}
+            </p>
+          )}
+          {validation.status === 'connected' && (
+            <p role="status" className="flex items-start gap-1.5 text-xs text-success">
+              <LuCheck className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              {validation.username
+                ? t("Account: {{username}}", { username: validation.username })
+                : t("Ready to connect")}
+            </p>
+          )}
+          {validation.status === 'error' && (
+            <p role="alert" className="flex items-start gap-1.5 text-xs text-danger">
+              <LuCircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              {soundcloudBrowserErrorText(validation.code, validation.detail)}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" onClick={() => void connect()} loading={saving}
+            disabled={!canConnect} className="w-fit">
+            {selected ? t('Refresh browser session') : t("Connect SoundCloud")}
+          </Button>
+          {selected && (
+            <Button variant="secondary" size="sm" onClick={() => void disable()} loading={saving} className="w-fit">
+              {canSwitchSoundcloudToOAuth(account) ? t("Switch back to OAuth") : t("Disconnect browser session")}
+            </Button>
+          )}
+        </div>
       </div>
     </details>
   )

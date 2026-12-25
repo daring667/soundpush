@@ -439,6 +439,22 @@ def _status_payload(request, profile, connection=_UNSET):
     }
 
 
+def _same_public_origin(callback, frontend):
+    """Whether the browser-facing UI origin matches the OAuth callback origin.
+
+    A TLS-terminating proxy (Tailscale Funnel, nginx, ...) may forward plain
+    HTTP to uvicorn, so ``request.base_url`` can report ``http`` for a browser
+    that connected over HTTPS. Compare host and port instead, treating an
+    omitted Host port as the public default port.
+    """
+    if (callback.hostname or "").lower() != (frontend.hostname or "").lower():
+        return False
+    callback_port = callback.port or (443 if callback.scheme == "https" else 80)
+    if frontend.port is not None:
+        return frontend.port == callback_port
+    return callback_port in {80, 443}
+
+
 def _callback_id(profile):
     # SoundCloud and Spotify register one redirect URI per application. The
     # signed-in profile is selected by the OAuth state and verified by the
@@ -552,11 +568,7 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
             uri = _redirect_uri(request, _callback_id(profile))
             callback = urlsplit(uri)
             frontend = urlsplit(str(request.base_url))
-            if owner_session is not None and (
-                callback.scheme != frontend.scheme or callback.hostname != frontend.hostname
-                or (callback.port or (443 if callback.scheme == "https" else 80))
-                != (frontend.port or (443 if frontend.scheme == "https" else 80))
-            ):
+            if owner_session is not None and not _same_public_origin(callback, frontend):
                 raise HTTPException(
                     status_code=400,
                     detail=f"Open SoundPush at {callback.scheme}://{callback.netloc} and sign in there before connecting this account.",
@@ -664,23 +676,181 @@ def _attempt_error_code(message):
     return "attempt_expired"
 
 
+_OAUTH_STATUS_MESSAGES = {
+    "access_denied": "Доступ не предоставлен. Если приложение работает в тестовом режиме, добавьте аккаунт в список тестовых пользователей и попробуйте снова.",
+    "attempt_expired": "Попытка подключения истекла. Вернитесь в SoundPush и начните подключение заново.",
+    "expired_token": "Провайдер отклонил авторизацию. Попробуйте подключить аккаунт ещё раз.",
+    "config_missing": "Приложение провайдера не настроено на сервере. Обратитесь к администратору SoundPush.",
+    "config_invalid": "Серверные ключи приложения отклонены провайдером. Обратитесь к администратору SoundPush.",
+    "rate_limited": "Слишком много попыток. Подождите немного и попробуйте снова.",
+    "provider_unavailable": "Сервис временно недоступен. Попробуйте ещё раз через минуту.",
+    "internal": "Внутренняя ошибка SoundPush. Попробуйте ещё раз; если повторится — передайте код ошибки администратору.",
+}
+
+_OAUTH_STATUS_ICONS = {
+    "success": '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+    "error": '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.4h.01"/></svg>',
+    "pending": '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>',
+}
+
+_OAUTH_STATUS_CSS = """
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+  background: radial-gradient(circle at 50% 0, #1b2434 0, #0b0e14 58%);
+  color: #f2f4f8;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.card {
+  width: min(440px, 100%); padding: 36px 30px 30px; text-align: center;
+  background: rgba(20, 24, 33, .94); border: 1px solid #293041; border-radius: 24px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .45);
+}
+.badge {
+  width: 72px; height: 72px; margin: 0 auto 20px; border-radius: 50%;
+  display: grid; place-items: center;
+}
+.success .badge { background: #123322; color: #1ed760; box-shadow: 0 0 0 8px rgba(30, 215, 96, .08); }
+.error .badge { background: #3a1a1c; color: #ff6b6b; box-shadow: 0 0 0 8px rgba(255, 107, 107, .08); }
+.pending .badge { background: #1b2a44; color: #7fb3ff; box-shadow: 0 0 0 8px rgba(127, 179, 255, .08); }
+.eyebrow {
+  margin: 0 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .14em;
+  text-transform: uppercase; color: #8d97ab;
+}
+h1 { margin: 0 0 10px; font-size: 22px; line-height: 1.3; }
+.message { margin: 0 0 24px; font-size: 14px; line-height: 1.55; color: #b8c0d0; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
+  padding: 0 20px; border-radius: 12px; background: #f2f4f8; color: #11151f;
+  font-size: 14px; font-weight: 650; text-decoration: none; transition: opacity .15s;
+}
+.btn:hover { opacity: .88; }
+details {
+  margin-top: 20px; padding-top: 16px; border-top: 1px solid #293041;
+  text-align: left; font-size: 12px; color: #8d97ab;
+}
+summary { cursor: pointer; }
+dl { margin: 12px 0 0; display: grid; gap: 8px; }
+dt { font-size: 11px; color: #7c869b; }
+dd {
+  margin: 2px 0 0; color: #c5cddd; word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px; line-height: 1.5;
+}
+@media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
+"""
+
+_OAUTH_STATUS_SCRIPT = r"""
+(function () {
+  var body = document.body;
+  var state = body.getAttribute("data-state");
+  var link = document.getElementById("status-continue");
+  var target = (link && link.getAttribute("href")) || "../../accounts";
+
+  function inPopup() {
+    return Boolean(window.opener && !window.opener.closed);
+  }
+
+  function returnToApp() {
+    if (inPopup()) {
+      try {
+        window.opener.postMessage({ type: "soundpush:oauth", state: state }, window.location.origin);
+      } catch (error) {}
+      window.close();
+      window.setTimeout(function () {
+        if (!window.closed) window.location.replace(target);
+      }, 350);
+      return;
+    }
+    window.location.replace(target);
+  }
+
+  if (state === "connected") {
+    window.setTimeout(returnToApp, 1100);
+  }
+
+  if (link) {
+    link.addEventListener("click", function (event) {
+      if (inPopup()) {
+        event.preventDefault();
+        returnToApp();
+      }
+    });
+  }
+})();
+"""
+
+
 def _status_page(profile, status, *, status_code=200):
     connector = CONNECTORS.get(profile.provider)
     provider_name = connector.name if connector else profile.provider
     name = provider_name if profile.label == provider_name else f"{provider_name} · {profile.label}"
     detail = redact_text(status.detail or "")
-    extra = ""
-    if getattr(status, "error_code", None):
-        extra += f"<p>Error code: {html.escape(str(status.error_code))}</p>"
-    if getattr(status, "error_id", None):
-        extra += f"<p>Error ID: {html.escape(str(status.error_id))}</p>"
-    body = (
-        f"<body style='font-family:system-ui;padding:2rem'>"
-        f"<h2>{html.escape(name)}: {html.escape(status.state)}</h2>"
-        f"<p>{html.escape(detail)}</p>{extra}"
-        f"<p>You can close this tab and return to the app.</p></body>"
+    error_code = getattr(status, "error_code", None)
+    error_id = getattr(status, "error_id", None)
+    connected = status.state == "connected"
+    pending = status.state == "unconfigured"
+
+    if connected:
+        tone = "success"
+        heading = f"Аккаунт {name} подключён"
+        message = "Вход подтверждён. Возвращаем вас в SoundPush — эта вкладка закроется автоматически."
+    elif pending:
+        tone = "pending"
+        heading = f"Подтверждение {name}"
+        message = "Вход ещё не завершён. Вернитесь в SoundPush и дождитесь окончания подключения."
+    else:
+        tone = "error"
+        heading = (f"Подключение {name} истекло" if status.state == "expired"
+                   else f"Не удалось подключить {name}")
+        message = _OAUTH_STATUS_MESSAGES.get(
+            error_code or "",
+            "Провайдер не завершил подключение. Вернитесь в SoundPush и попробуйте снова.",
+        )
+
+    rows = []
+    if not connected:
+        if detail:
+            rows.append(("Описание", detail))
+        if error_code:
+            rows.append(("Код ошибки", str(error_code)))
+        if error_id:
+            rows.append(("ID ошибки", str(error_id)))
+    details_html = ""
+    if rows:
+        items = "".join(
+            f"<dt>{html.escape(label)}</dt><dd>{html.escape(value)}</dd>" for label, value in rows
+        )
+        details_html = (
+            "<details><summary>Подробности для поддержки</summary>"
+            f"<dl>{items}</dl></details>"
+        )
+
+    page = (
+        "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        f"<title>{html.escape(heading)} · SoundPush</title>"
+        f"<style>{_OAUTH_STATUS_CSS}</style></head>"
+        f"<body class=\"{tone}\" data-state=\"{html.escape(status.state)}\">"
+        "<main class=\"card\">"
+        f"<div class=\"badge\">{_OAUTH_STATUS_ICONS[tone]}</div>"
+        "<p class=\"eyebrow\">SoundPush</p>"
+        f"<h1>{html.escape(heading)}</h1>"
+        f"<p class=\"message\">{html.escape(message)}</p>"
+        f"<a class=\"btn\" id=\"status-continue\" href=\"../../accounts\">"
+        f"{'Открыть SoundPush' if connected else 'Вернуться в SoundPush'}</a>"
+        f"{details_html}"
+        "</main>"
+        "<script src=\"../../oauth/status.js\" defer></script>"
+        "</body></html>"
     )
-    return HTMLResponse(body, status_code=status_code, headers=_NO_STORE)
+    return HTMLResponse(page, status_code=status_code, headers=_NO_STORE)
+
+
+@router.get("/oauth/status.js")
+def oauth_status_script():
+    return Response(_OAUTH_STATUS_SCRIPT, media_type="application/javascript", headers=_NO_STORE)
 
 
 @router.get("/oauth/{account_id}/start")
@@ -1006,6 +1176,22 @@ def soundcloud_enable_browser(account_id: str, request: Request, body: dict = Bo
     with request.app.state.account_profiles.activate(profile.id):
         status = connector.enable_browser(body.get("headers", ""), body.get("page_request", ""))
     return _status_values(profile.provider, status)
+
+
+@router.post("/api/accounts/{account_id}/soundcloud/browser/validate")
+def soundcloud_validate_browser(account_id: str, request: Request, body: dict = Body(...)):
+    profile, connector = _provider_connector(request, account_id, "soundcloud")
+    with request.app.state.account_profiles.activate(profile.id):
+        status = connector.validate_browser(body.get("headers", ""), body.get("page_request", ""))
+    if status.state == "connected":
+        return {
+            "state": "connected", "username": status.detail,
+            "detail": status.detail, "error_code": None,
+        }
+    return {
+        "state": "error", "username": None,
+        "detail": redact_text(status.detail), "error_code": status.error_code,
+    }
 
 
 @router.post("/api/accounts/{account_id}/qqmusic/browser")

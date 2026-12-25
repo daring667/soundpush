@@ -563,6 +563,69 @@ def test_spotify_shared_env_app_is_used_without_an_explicit_mode(tmp_path, monke
     assert spotify["fields"] == []
 
 
+def test_oauth_status_page_is_branded_escapes_detail_and_closes_popup(tmp_path):
+    from types import SimpleNamespace
+
+    from soundpush.services.accounts.base import ConnStatus
+    from soundpush.web.routers import accounts as accounts_router
+
+    profile = SimpleNamespace(provider="spotify", label="Family")
+    connected = accounts_router._status_page(profile, ConnStatus("connected", "authorized")).body.decode()
+    assert 'data-state="connected"' in connected
+    assert "Аккаунт Spotify · Family подключён" in connected
+    assert "../../oauth/status.js" in connected
+
+    failed = accounts_router._status_page(profile, ConnStatus(
+        "error", "bad <script>alert(1)</script>", error_code="access_denied", error_id="err1",
+    )).body.decode()
+    assert 'data-state="error"' in failed
+    assert "bad <script>" not in failed and "bad &lt;script&gt;" in failed
+    assert "access_denied" in failed and "err1" in failed
+
+    with TestClient(_app(tmp_path), base_url="http://127.0.0.1:8888") as client:
+        script = client.get("/oauth/status.js")
+        assert script.status_code == 200
+        assert "javascript" in script.headers["content-type"]
+        assert "window.close()" in script.text
+
+
+def test_oauth_redirect_accepts_https_public_url_behind_a_tls_proxy(tmp_path, monkeypatch):
+    from urllib.parse import urlsplit
+
+    from soundpush.services.accounts.spotify import SpotifyConnector
+    from soundpush.web.routers import accounts as accounts_router
+
+    monkeypatch.setenv("SPOTIFY_AUTH_MODE", "oauth")
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "env-client")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "env-secret")
+    monkeypatch.setenv("SOUNDPUSH_PUBLIC_URL", "https://music.example.test:8443")
+    monkeypatch.setenv("SOUNDPUSH_ALLOWED_HOSTS", "old.example.test")
+    monkeypatch.setattr(accounts_router, "_owner_session", lambda request: "session-token")
+    monkeypatch.setattr(SpotifyConnector, "begin_redirect",
+                        lambda self, uri: "https://accounts.spotify.test/authorize?x=1")
+    app = _app(tmp_path)
+    with TestClient(app, base_url="http://music.example.test:8443") as client:
+        ok = client.post("/api/accounts/spotify/connect")
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["redirect_uri"] == "https://music.example.test:8443/oauth/spotify/callback"
+    with TestClient(app, base_url="http://old.example.test:8443") as old:
+        wrong = old.post("/api/accounts/spotify/connect")
+        assert wrong.status_code == 400
+        assert "Open SoundPush at https://music.example.test:8443" in wrong.json()["detail"]
+    assert accounts_router._same_public_origin(
+        urlsplit("https://music.example.test/oauth/spotify/callback"),
+        urlsplit("http://music.example.test/"),
+    )
+    assert accounts_router._same_public_origin(
+        urlsplit("https://music.example.test:8443/oauth/spotify/callback"),
+        urlsplit("http://music.example.test:8443/"),
+    )
+    assert not accounts_router._same_public_origin(
+        urlsplit("https://music.example.test:8443/oauth/spotify/callback"),
+        urlsplit("http://music.example.test/"),
+    )
+
+
 def test_spotify_shared_callback_completes_the_custom_profile_named_by_state(tmp_path, monkeypatch):
     from soundpush.services.accounts.base import ConnStatus
     from soundpush.services.accounts.spotify import SpotifyConnector
