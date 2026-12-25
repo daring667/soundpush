@@ -254,6 +254,21 @@ def test_shared_oauth_defaults_apply_to_custom_profiles_without_persisting(tmp_p
         assert "shared-" not in json.dumps(saved)
 
 
+def test_empty_legacy_values_do_not_shadow_shared_oauth_config(tmp_path):
+    settings = SettingsStore(dir=tmp_path, project_env=False)
+    settings.save({"YTMUSIC_OAUTH_CLIENT_ID": "", "YTMUSIC_OAUTH_CLIENT_SECRET": ""})
+    base = {
+        "YTMUSIC_OAUTH_CLIENT_ID": "shared-yt-id",
+        "YTMUSIC_OAUTH_CLIENT_SECRET": "shared-yt-secret",
+    }
+    profiles = AccountProfileStore(settings, base_environment=base)
+    profile = profiles.resolve("ytmusic")
+    store = profiles.settings_for(profile.id)
+    assert store.get("YTMUSIC_OAUTH_CLIENT_ID") == "shared-yt-id"
+    assert store.get("YTMUSIC_OAUTH_CLIENT_SECRET") == "shared-yt-secret"
+    assert profiles.environment_snapshot(profile.id)["YTMUSIC_OAUTH_CLIENT_ID"] == "shared-yt-id"
+
+
 def test_accounts_api_hides_server_managed_fields_and_secrets(tmp_path, monkeypatch):
     monkeypatch.setenv("YTMUSIC_OAUTH_CLIENT_ID", "shared-yt-id")
     monkeypatch.setenv("YTMUSIC_OAUTH_CLIENT_SECRET", "shared-yt-secret")
