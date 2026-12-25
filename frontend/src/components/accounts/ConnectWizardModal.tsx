@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { LuCheck, LuChevronDown, LuCircleAlert, LuCircleHelp, LuClipboardPaste, LuExternalLink, LuInfinity } from 'react-icons/lu'
 
 import { api, ApiError, errorMessage } from '@/api'
-import { closeBlankPopup } from '@/lib/connectPopup'
+import { autoStartsOAuthRedirect, closeBlankPopup } from '@/lib/connectPopup'
 import { hasHeaderPasteFields, parseHeaderPaste } from '@/lib/headerPaste'
 import { linkify } from '@/lib/linkify'
 import { detectSpotifyGuideBrowser, isHandheldDevice } from '@/lib/spotifyConnect'
@@ -90,6 +90,16 @@ function ServerAddressStep({ port }: { port: number }) {
 // collapsed disclosure above the credential fields. Keep in sync with the
 // concise per-field `help` hints defined on each connector (services/accounts).
 function connectGuides(): Record<string, ConnectGuideContent> { return {
+  spotify: {
+    intro: t("Spotify uses a shared Spotify OAuth app configured once by the SoundPush administrator."),
+    steps: [
+      t("Click Connect, then continue to sign in on Spotify in the new tab."),
+      t("After approving access, SoundPush checks that your library is readable and marks the account connected."),
+      t("If the service asks for a browser verification, complete it in Spotify and try again."),
+    ],
+    note: t("If the service reports that it isn't configured, ask the administrator to set the server's Spotify client ID and secret."),
+    link: { href: 'https://open.spotify.com', label: t("Open Spotify web player") },
+  },
   tidal: {
     intro: t("Import the renewable session already issued to your signed-in TIDAL web player—no developer app is needed."),
     steps: [
@@ -679,11 +689,9 @@ export function ConnectWizardModal({ account, open, preopenedWindow, onClose, on
       )
       return missingRequired ? null : 'device'
     }
-    if (account.provider === 'soundcloud' && account.auth_kind === 'oauth_redirect' && !account.browser_mode) {
-      return 'redirect'
-    }
+    if (autoStartsOAuthRedirect(account)) return 'redirect'
     return null
-  }, [account.auth_kind, account.browser_mode, account.provider, setupAccount.fields])
+  }, [account, setupAccount.fields])
   const hasPersistedActive = Boolean(account.connection && isActiveAttempt(account.connection))
   const autoStartPending = Boolean(
     autoStartKind && !attempt && !error && !directResult && !showSuccess && !hasPersistedActive,
@@ -714,6 +722,7 @@ export function ConnectWizardModal({ account, open, preopenedWindow, onClose, on
             preopenedWindow.location.href = res.url
           } catch {
             // Fall back to the visible "Continue to sign in" link below.
+            closeBlankPopup(preopenedWindow)
           }
         }
         setAttempt({
@@ -743,9 +752,11 @@ export function ConnectWizardModal({ account, open, preopenedWindow, onClose, on
           qr_svg: res.qr_svg,
         })
       } else {
+        closeBlankPopup(preopenedWindow)
         setError(t("Unexpected response from the server."))
       }
     } catch (err) {
+      closeBlankPopup(preopenedWindow)
       const failure = connectionErrorText(err)
       setError(failure.message)
       setErrorCode(failure.code)

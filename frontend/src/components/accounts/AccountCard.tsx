@@ -5,7 +5,7 @@ import { LuTrash2 } from 'react-icons/lu'
 import { api, ApiError, errorMessage } from '@/api'
 import { capabilitiesOf } from '@/lib/accountCapabilities'
 import { cn } from '@/lib/cn'
-import { preopenSoundCloudWindow } from '@/lib/connectPopup'
+import { autoStartsOAuthRedirect, closeBlankPopup, preopenOAuthWindow } from '@/lib/connectPopup'
 import { serviceLogoId, tagDot, tagText } from '@/lib/constants'
 import type { Account, AuthKind } from '@/types'
 
@@ -126,11 +126,13 @@ export function AccountCard({ account, updating, onChanged }: {
   }
 
   function openWizard() {
-    if (!activeConnection) setWizardPopup(preopenSoundCloudWindow(account.provider))
+    const autoStartsOAuth = !activeConnection && autoStartsOAuthRedirect(account)
+    setWizardPopup(autoStartsOAuth ? preopenOAuthWindow(account.provider) : null)
     setWizardOpen(true)
   }
 
   function closeWizard() {
+    closeBlankPopup(wizardPopup)
     setWizardOpen(false)
     setWizardPopup(null)
   }

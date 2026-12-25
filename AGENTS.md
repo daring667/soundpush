@@ -318,8 +318,10 @@ pnpm -C frontend exec playwright install chromium
     `ytmusic.py`; перед `native_isrc_map()` проверять наличие ISRC на реальных данных.
   - Факты об API — в `docs/providers/yandex-music.md` (обновлять по проверенным данным,
     непроверенное помечать `TODO(verify)`).
-- **Spotify** — cookie-режим (`sp_dc`, `SPOTIFY_WRITE_BACKEND=cookie`) и legacy OAuth
-  (`SPOTIFY_AUTH_MODE=oauth`, token cache). Cookie-режим включает `spotify_cookie.configured()`.
+- **Spotify** — общий OAuth-редирект (`SPOTIFY_CLIENT_ID/SECRET`, постоянный
+  `/oauth/spotify/callback`, автостарт вкладки в стиле SoundCloud), cookie-режим
+  (`sp_dc`, `SPOTIFY_WRITE_BACKEND=cookie`) как fallback при отсутствии общего приложения
+  или явном `SPOTIFY_AUTH_MODE=cookie`.
 - **YouTube Music** — OAuth device flow (`YTMUSIC_OAUTH_CLIENT_ID/SECRET` + файл токена) или
   браузерные cookies (`YTMUSIC_PREFER_BROWSER`, `YTMUSIC_BROWSER_AUTH`).
 - **SoundCloud** — OAuth redirect (токен в `soundcloud_oauth.json`) или браузерная сессия
@@ -405,8 +407,11 @@ pnpm -C frontend exec playwright install chromium
   preflight (`playlists` YouTube Data API v3), отказ провайдера не оставляет `connected`.
 - **SoundCloud**: общие `SOUNDCLOUD_CLIENT_ID/SECRET`, redirect OAuth через постоянный callback;
   ошибка проверки браузера → `provider_verification_required`.
-- **Spotify**: cookie проверяется сразу при подключении; пустой ввод → `config_invalid`,
-  отклонённая cookie → `expired_token`.
+- **Spotify**: общие `SPOTIFY_CLIENT_ID/SECRET` включают redirect OAuth по умолчанию для всех
+  профилей (auto-start вкладки как у SoundCloud, callback всегда `/oauth/spotify/callback`);
+  без серверного приложения или при `SPOTIFY_AUTH_MODE=cookie` остаётся cookie-режим
+  (`sp_dc`, проверка сразу при подключении, пустой ввод → `config_invalid`, отклонённая
+  cookie → `expired_token`).
 - **Frontend**: `ConnectWizardModal.tsx` восстанавливает активную попытку из `account.connection`,
   показывает QR/крупный код/таймер/отмену/повтор, поллит по `attempt_id` и возобновляет опрос по
   `visibilitychange`; `AccountCard.tsx` показывает баннер активной попытки и `needs_reauth`;

@@ -494,7 +494,7 @@ def test_oauth_redirect_uses_configured_public_url(tmp_path, monkeypatch):
     assert result["redirect_uri"] == expected
 
 
-def test_oauth_redirect_keeps_default_callback_and_scopes_custom_profile(
+def test_oauth_redirect_uses_shared_callback_for_every_spotify_profile(
     tmp_path, monkeypatch
 ):
     from soundpush.services.accounts.spotify import SpotifyConnector
@@ -528,15 +528,31 @@ def test_oauth_redirect_keeps_default_callback_and_scopes_custom_profile(
             headers={"host": "localhost:8888"},
         ).json()
 
-    legacy = "http://127.0.0.1:8888/oauth/spotify/callback"
-    scoped = f"http://127.0.0.1:8888/oauth/{custom['id']}/callback"
-    assert default_result["redirect_uri"] == legacy
-    assert custom_result["redirect_uri"] == scoped
-    assert seen == [legacy, scoped]
+    shared = "http://127.0.0.1:8888/oauth/spotify/callback"
+    assert default_result["redirect_uri"] == shared
+    assert custom_result["redirect_uri"] == shared
+    assert seen == [shared, shared]
 
 
-def test_spotify_oauth_mode_exposes_masked_env_credentials(tmp_path, monkeypatch):
+def test_spotify_oauth_mode_hides_server_managed_env_credentials(tmp_path, monkeypatch):
     monkeypatch.setenv("SPOTIFY_AUTH_MODE", "oauth")
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "env-client")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "env-secret")
+
+    with TestClient(_app(tmp_path)) as client:
+        response = client.get("/api/accounts")
+        spotify = next(a for a in response.json() if a["provider"] == "spotify")
+
+    assert spotify["auth_kind"] == "oauth_redirect"
+    assert not {field["key"] for field in spotify["fields"]} & {
+        "SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET",
+    }
+    assert "env-client" not in response.text and "env-secret" not in response.text
+    assert spotify["callback_url"].endswith("/oauth/spotify/callback")
+
+
+def test_spotify_shared_env_app_is_used_without_an_explicit_mode(tmp_path, monkeypatch):
+    monkeypatch.delenv("SPOTIFY_AUTH_MODE", raising=False)
     monkeypatch.setenv("SPOTIFY_CLIENT_ID", "env-client")
     monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "env-secret")
 
@@ -544,11 +560,41 @@ def test_spotify_oauth_mode_exposes_masked_env_credentials(tmp_path, monkeypatch
         spotify = next(a for a in client.get("/api/accounts").json() if a["provider"] == "spotify")
 
     assert spotify["auth_kind"] == "oauth_redirect"
-    fields = {field["key"]: field for field in spotify["fields"]}
-    assert fields["SPOTIFY_CLIENT_ID"]["value"] == "env-client"
-    assert fields["SPOTIFY_CLIENT_ID"]["configured"] is True
-    assert fields["SPOTIFY_CLIENT_SECRET"]["value"] == ""
-    assert fields["SPOTIFY_CLIENT_SECRET"]["configured"] is True
+    assert spotify["fields"] == []
+
+
+def test_spotify_shared_callback_completes_the_custom_profile_named_by_state(tmp_path, monkeypatch):
+    from soundpush.services.accounts.base import ConnStatus
+    from soundpush.services.accounts.spotify import SpotifyConnector
+
+    monkeypatch.setenv("SPOTIFY_AUTH_MODE", "oauth")
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "env-client")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "env-secret")
+    seen = {}
+
+    def complete(self, params):
+        seen["profile_id"] = self._store.profile.id
+        seen["url"] = params["url"]
+        return ConnStatus("connected", "authorized")
+
+    monkeypatch.setattr(SpotifyConnector, "begin_redirect",
+                        lambda self, uri: "https://accounts.spotify.test/authorize?x=1")
+    monkeypatch.setattr(SpotifyConnector, "complete_redirect", complete)
+    with TestClient(_app(tmp_path), base_url="http://127.0.0.1:8888") as client:
+        custom = client.post("/api/accounts", json={"provider": "spotify", "label": "Family"}).json()
+        started = client.post(f"/api/accounts/{custom['id']}/connect").json()
+        assert started["redirect_uri"] == "http://127.0.0.1:8888/oauth/spotify/callback"
+        start = client.get(started["url"], follow_redirects=False)
+        assert start.status_code == 303
+        state = parse_qs(urlsplit(start.headers["Location"]).query)["state"][0]
+        assert state.startswith(custom["id"] + ".")
+        callback = f"http://127.0.0.1:8888/oauth/spotify/callback?state={state}&code=approved"
+        response = client.get(callback)
+        assert response.status_code == 200
+        assert "connected" in response.text
+
+    assert seen["profile_id"] == custom["id"]
+    assert "code=approved" in seen["url"]
 
 
 def test_oauth_redirect_rejects_invalid_public_url(tmp_path, monkeypatch):

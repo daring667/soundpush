@@ -51,6 +51,7 @@ _ERROR_STATUS = {
 _SERVER_MANAGED_FIELDS = {
     "ytmusic": {"YTMUSIC_OAUTH_CLIENT_ID", "YTMUSIC_OAUTH_CLIENT_SECRET"},
     "soundcloud": {"SOUNDCLOUD_CLIENT_ID", "SOUNDCLOUD_CLIENT_SECRET"},
+    "spotify": {"SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET"},
 }
 _UNSET = object()
 
@@ -439,9 +440,10 @@ def _status_payload(request, profile, connection=_UNSET):
 
 
 def _callback_id(profile):
-    # SoundCloud registers one redirect URI per application. Its signed-in
-    # profile is selected by the OAuth state and verified by the connector.
-    return profile.provider if profile.is_default or profile.provider == "soundcloud" else profile.id
+    # SoundCloud and Spotify register one redirect URI per application. The
+    # signed-in profile is selected by the OAuth state and verified by the
+    # connection attempt and the connector.
+    return profile.provider if profile.is_default or profile.provider in {"soundcloud", "spotify"} else profile.id
 
 
 def _callback_url(request, profile, connector):
@@ -560,7 +562,7 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
                     detail=f"Open SoundPush at {callback.scheme}://{callback.netloc} and sign in there before connecting this account.",
                 )
             nonce = attempts.begin(
-                profile.id, "redirect", include_profile=profile.provider == "soundcloud",
+                profile.id, "redirect", include_profile=profile.provider in {"soundcloud", "spotify"},
                 provider=profile.provider, redirect_uri=uri, owner_session=owner_session,
                 state="pending",
             )
@@ -647,10 +649,10 @@ def _browser_cookie(response, browser, secure):
 
 
 def _redirect_profile(request: Request, account_id: str, state: str):
-    if account_id == "soundcloud":
+    if account_id in {"soundcloud", "spotify"}:
         profile_id, _, _ = state.partition(".")
         candidate = request.app.state.account_profiles.get(profile_id)
-        if candidate is not None and candidate.provider == "soundcloud":
+        if candidate is not None and candidate.provider == account_id:
             return candidate
     return _profile(request, account_id)
 

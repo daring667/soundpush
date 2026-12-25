@@ -28,7 +28,16 @@ class SpotifyConnector(Connector):
 
     def _select_auth_flow(self):
         selected = str(self._value("SPOTIFY_AUTH_MODE") or "").strip().lower()
-        oauth = selected == "oauth"
+        if selected == "cookie":
+            oauth = False
+        elif selected == "oauth":
+            oauth = True
+        else:
+            # Like SoundCloud, a deployment-level OAuth application configured
+            # in the server environment makes the shared redirect flow the
+            # default for every profile. SPOTIFY_AUTH_MODE=cookie keeps the
+            # legacy pasted-session flow available.
+            oauth = bool(os.getenv("SPOTIFY_CLIENT_ID") and os.getenv("SPOTIFY_CLIENT_SECRET"))
         self.auth_kind = "oauth_redirect" if oauth else "token_paste"
         self.config_fields = list(self._oauth_fields if oauth else self._cookie_fields)
 
@@ -74,12 +83,13 @@ class SpotifyConnector(Connector):
         from ...engine import spotify_cookie
 
         self._select_auth_flow()
-        if self.auth_kind == "token_paste":
-            if self._cookie_on() and spotify_cookie.configured():
-                return True
-            if not all(self._store.get(k) for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET")):
+        if self._cookie_on() and spotify_cookie.configured():
+            return True
+        if self.auth_kind == "oauth_redirect":
+            if not all(self._value(k) for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET")):
                 return False
-        elif not all(self._value(k) for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET")):
+            return os.path.exists(self._token_cache())
+        if not all(self._store.get(k) for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET")):
             return False
         return os.path.exists(self._token_cache())
 
@@ -89,16 +99,18 @@ class SpotifyConnector(Connector):
         # Settings can be saved through this connector instance immediately
         # before status() is called (for example when switching backends).
         self._select_auth_flow()
-        if self.auth_kind == "token_paste":
-            if self._cookie_on() and spotify_cookie.configured():
-                return ConnStatus("connected", "signed-in web session · no developer API")
+        if self._cookie_on() and spotify_cookie.configured():
+            return ConnStatus("connected", "signed-in web session · no developer API")
+        if self.auth_kind == "oauth_redirect":
+            if not all(self._value(k) for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET")):
+                return ConnStatus(
+                    "unconfigured", "Configure the Spotify application on the server",
+                    error_code="config_missing",
+                )
+        elif not all(self._store.get(k) for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET")):
             # Preserve the status of pre-existing wizard-managed OAuth grants,
             # while keeping env-only credentials opt-in via SPOTIFY_AUTH_MODE.
-            if not all(self._store.get(k) for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET")):
-                return ConnStatus("unconfigured")
-
-        elif not all(self._value(k) for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET")):
-            return ConnStatus("unconfigured", "legacy OAuth needs a client ID and secret")
+            return ConnStatus("unconfigured")
         note = ((" · cookie writes" if self._cookie_on() else "")
                 + (" · ISRC app" if self._isrc_app_on() else ""))
         if not os.path.exists(self._token_cache()):
