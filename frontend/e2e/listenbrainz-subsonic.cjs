@@ -118,6 +118,16 @@ async function main() {
         state: 'awaiting_user', url: '/oauth/soundcloud/start?attempt=cloud-attempt',
         redirect_uri: base + '/oauth/soundcloud/callback', expires_at: now + 900, remaining_seconds: 900 })
     }
+    if (url.pathname === '/api/accounts/cloud/soundcloud/browser/validate' && request.method() === 'POST') {
+      const { headers } = request.postDataJSON()
+      if (!headers.includes('/me/library/all')) {
+        return send({ state: 'error', username: null, detail: 'Missing library request', error_code: 'request_missing' })
+      }
+      if (!headers.includes('you/sets')) {
+        return send({ state: 'error', username: null, detail: 'Missing page cookies', error_code: 'page_missing' })
+      }
+      return send({ state: 'connected', username: 'cloud-mock-user', detail: 'cloud-mock-user', error_code: null })
+    }
     if (url.pathname === '/api/accounts/cloud/soundcloud/browser') {
       const account = accounts.find(row => row.id === 'cloud')
       account.browser_mode = request.method() === 'POST'
@@ -366,19 +376,21 @@ async function main() {
     assert.equal(await cloudDialog.getByRole('button', { name: 'Connect', exact: true }).count(), 0,
       'SoundCloud sign-in starts automatically')
     await cloudPopup.close()
-    await cloudDialog.getByText('No-quota mode', { exact: true }).click()
-    await cloudDialog.getByText('/me/library/all', { exact: true }).waitFor()
+    await cloudDialog.getByText('SoundCloud browser sign-in', { exact: true }).click()
+    const requestBox = cloudDialog.getByRole('textbox', { name: 'SoundCloud requests' })
     const browserRequest = "curl 'https://api-v2.soundcloud.com/me/library/all?client_id=mock-app' -H 'authorization: OAuth mock-token'"
     const pageRequest = "curl 'https://soundcloud.com/you/sets' -b 'site_session=mock-session'"
-    await cloudDialog.getByRole('textbox', { name: 'Raw request headers' }).fill(browserRequest)
-    assert.equal(await cloudDialog.getByRole('button', { name: 'Enable no-quota mode' }).isDisabled(), true)
-    await cloudDialog.getByRole('textbox', { name: 'SoundCloud playlist page request' }).fill(pageRequest)
+    await requestBox.fill(browserRequest)
+    await cloudDialog.getByText('No cookies from the soundcloud.com/you/sets page were found for automatic renewal. Copy the page request too.', { exact: true }).waitFor()
+    assert.equal(await cloudDialog.getByRole('button', { name: 'Connect SoundCloud' }).isDisabled(), true)
+    await requestBox.fill(browserRequest + '\n' + pageRequest)
+    await cloudDialog.getByText('Account: cloud-mock-user', { exact: true }).waitFor()
     const enableResponse = page.waitForResponse(r => r.url().endsWith('/cloud/soundcloud/browser') && r.request().method() === 'POST')
-    await cloudDialog.getByRole('button', { name: 'Enable no-quota mode' }).click()
-    assert.deepEqual((await enableResponse).request().postDataJSON(), { headers: browserRequest, page_request: pageRequest })
+    await cloudDialog.getByRole('button', { name: 'Connect SoundCloud' }).click()
+    assert.deepEqual((await enableResponse).request().postDataJSON(), { headers: browserRequest + '\n' + pageRequest })
     await cloudDialog.waitFor({ state: 'hidden' })
     await cloudCard.getByRole('button', { name: 'Reconnect', exact: true }).click()
-    await cloudDialog.getByText('No-quota mode is on.', { exact: true }).waitFor()
+    await cloudDialog.getByText('Browser session is active.', { exact: true }).waitFor()
     await cloudDialog.getByRole('button', { name: 'Refresh browser session' }).waitFor()
     await cloudDialog.getByRole('button', { name: 'Switch back to OAuth' }).click()
     await cloudDialog.getByRole('link', { name: 'Continue to sign in', exact: true }).waitFor()

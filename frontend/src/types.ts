@@ -187,6 +187,15 @@ export interface PollResponse {
   error_id?: string | null
 }
 
+/** Response from POST /api/accounts/{id}/soundcloud/browser/validate. It only
+ * inspects the pasted requests; saving still goes through /soundcloud/browser. */
+export interface SoundcloudBrowserValidationResponse {
+  state: 'connected' | 'error'
+  username: string | null
+  detail: string | null
+  error_code: string | null
+}
+
 /** Public settings projection; PUT accepts only supported editable fields.
  * Credentials are never round-tripped to the browser. */
 export type Settings = Record<string, string>

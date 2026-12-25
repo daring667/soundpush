@@ -48,6 +48,7 @@ import type {
   RunResponse,
   ScheduleRequest,
   Settings,
+  SoundcloudBrowserValidationResponse,
   StartTransferRequest,
   StartTransferResponse,
   SyncJob,
@@ -289,6 +290,10 @@ export const api = {
   enableSoundcloudBrowserMode: (id: string, headers: string, pageRequest = '') =>
     request<PollResponse>(`/api/accounts/${id}/soundcloud/browser`,
       json(pageRequest.trim() ? { headers, page_request: pageRequest } : { headers })),
+  /** Checks pasted SoundCloud requests without saving them. */
+  validateSoundcloudBrowserMode: (id: string, headers: string, pageRequest = '') =>
+    request<SoundcloudBrowserValidationResponse>(`/api/accounts/${id}/soundcloud/browser/validate`,
+      json({ headers, page_request: pageRequest })),
   disableSoundcloudBrowserMode: (id: string) => request<PollResponse>(`/api/accounts/${id}/soundcloud/browser`, { method: 'DELETE' }),
   enableQQMusicBrowserMode: (id: string, url: string) => request<PollResponse>(`/api/accounts/${id}/qqmusic/browser`, json({ url })),
   disableQQMusicBrowserMode: (id: string) => request<PollResponse>(`/api/accounts/${id}/qqmusic/browser`, { method: 'DELETE' }),

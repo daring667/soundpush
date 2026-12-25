@@ -15,7 +15,7 @@ from .engine.config import REQUEST_TIMEOUT
 from .soundcloud import (
     SoundCloud, SoundCloudAuthError, SoundCloudError, SoundCloudTransient, api_result, read_private, write_private,
 )
-from .soundcloud_renewal import renew_on_site
+from .soundcloud_renewal import cookies_from_header, renew_on_site
 
 WEB_API = "https://api-v2.soundcloud.com"
 WEB_SESSION_FILENAME = "soundcloud_browser.json"
@@ -32,6 +32,14 @@ BROWSER_VERIFICATION_MESSAGE = (
 
 class BrowserVerificationRequired(SoundCloudAuthError):
     pass
+
+
+class SoundCloudRequestError(ValueError):
+    """A pasted SoundCloud request failed validation with a stable UI code."""
+
+    def __init__(self, message, error_code="request_invalid"):
+        super().__init__(message)
+        self.error_code = error_code
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -147,23 +155,352 @@ def _credentials(authorization, client_id):
     return {"authorization": authorization, "client_id": client_id}
 
 
-def parse_browser_request(raw):
-    if not isinstance(raw, str) or len(raw) > 128_000:
-        raise ValueError("Paste a single SoundCloud library request")
-    urls = [urlsplit(url) for url in urls_in(raw)]
-    requests = [
-        url for url in urls
-        if url.scheme == "https" and url.netloc == "api-v2.soundcloud.com"
-        and url.path == "/me/library/all"
+_MAX_REQUEST_CHARS = 128_000
+_API_HOST = "api-v2.soundcloud.com"
+_PAGE_HOST = "soundcloud.com"
+_PAGE_PATH = "/you/sets"
+_HEADER_LINE = re.compile(r"^(:?[A-Za-z0-9_-]+)\s*:\s*(.+)$")
+_REQUEST_LINE = re.compile(r"(?m)^\s*(?:GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH)\s+(\S+)")
+_CURL_FLAGS_WITH_VALUE = {
+    "-A", "--user-agent", "-X", "--request", "-d", "--data", "--data-raw",
+    "--data-binary", "--data-urlencode", "-e", "--referer", "-u", "--user",
+    "--connect-timeout", "-m", "--max-time", "-x", "--proxy", "--resolve",
+    "--cacert", "--cert", "--key", "-o", "--output", "-w", "--write-out",
+    "--retry", "--retry-delay", "-c", "--cookie-jar", "--max-redirs",
+}
+
+
+def _normalize_request_text(raw):
+    text = raw.replace("\\u0026", "&")
+    text = re.sub(r"\\[ \t]*\r?\n", " ", text)
+    text = re.sub(r"\^[ \t]*\r?\n", " ", text)
+    text = text.replace('^"', '"')
+    return text
+
+
+def _shell_tokens(text):
+    tokens, buf, quote = [], [], None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote == "'":
+            if char == "'":
+                quote = None
+            else:
+                buf.append(char)
+            index += 1
+        elif quote == "ansi":
+            if char == "'":
+                quote = None
+                index += 1
+            elif char == "\\" and index + 1 < len(text):
+                buf.append(text[index + 1])
+                index += 2
+            else:
+                buf.append(char)
+                index += 1
+        elif quote == '"':
+            if char == '"':
+                quote = None
+                index += 1
+            elif char == "\\" and index + 1 < len(text) and text[index + 1] in '"\\$`':
+                buf.append(text[index + 1])
+                index += 2
+            else:
+                buf.append(char)
+                index += 1
+        elif char == "$" and index + 1 < len(text) and text[index + 1] == "'":
+            quote = "ansi"
+            index += 2
+        elif char in "'\"":
+            quote = char
+            index += 1
+        elif char == "\\" and index + 1 < len(text):
+            buf.append(text[index + 1])
+            index += 2
+        elif char.isspace():
+            if buf:
+                tokens.append("".join(buf))
+                buf = []
+            index += 1
+        else:
+            buf.append(char)
+            index += 1
+    if buf:
+        tokens.append("".join(buf))
+    return tokens
+
+
+def _is_curl_token(token):
+    name = token.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name in {"curl", "curl.exe"}
+
+
+def _split_header_value(value):
+    value = str(value).strip()
+    if value.startswith(":"):
+        name, sep, rest = value[1:].partition(":")
+        if sep:
+            return ":" + name.strip(), rest.strip()
+    name, sep, rest = value.partition(":")
+    if sep and name.strip():
+        return name.strip(), rest.strip()
+    return None
+
+
+def _url_from_token(token):
+    if not re.match(r"^https?://", token, re.I):
+        return None
+    try:
+        return urlsplit(token)
+    except ValueError:
+        return None
+
+
+def _parse_chunk(chunk):
+    pairs, urls, consumed = [], [], set()
+    tokens = _shell_tokens(chunk)
+    curl_index = next((i for i, token in enumerate(tokens) if _is_curl_token(token)), None)
+    if curl_index is not None:
+        index = curl_index + 1
+        while index < len(tokens):
+            token = tokens[index]
+            if token in {"-H", "--header"}:
+                if index + 1 < len(tokens):
+                    pair = _split_header_value(tokens[index + 1])
+                    if pair:
+                        pairs.append(pair)
+                index += 2
+                continue
+            if token.startswith("--header="):
+                pair = _split_header_value(token.split("=", 1)[1])
+                if pair:
+                    pairs.append(pair)
+                index += 1
+                continue
+            if token.startswith("-H") and len(token) > 2 and not token.startswith("--"):
+                value = token[2:]
+                pair = _split_header_value(value[1:] if value.startswith("=") else value)
+                if pair:
+                    pairs.append(pair)
+                index += 1
+                continue
+            if token in {"-b", "--cookie"}:
+                if index + 1 < len(tokens):
+                    pairs.append(("cookie", tokens[index + 1]))
+                index += 2
+                continue
+            if token.startswith("--cookie="):
+                pairs.append(("cookie", token.split("=", 1)[1]))
+                index += 1
+                continue
+            if token.startswith("-b") and len(token) > 2 and not token.startswith("--"):
+                value = token[2:]
+                pairs.append(("cookie", value[1:] if value.startswith("=") else value))
+                index += 1
+                continue
+            if token == "--url":
+                if index + 1 < len(tokens):
+                    url = _url_from_token(tokens[index + 1])
+                    if url is not None:
+                        urls.append(url)
+                index += 2
+                continue
+            if token.startswith("--url="):
+                url = _url_from_token(token.split("=", 1)[1])
+                if url is not None:
+                    urls.append(url)
+                index += 1
+                continue
+            if token in _CURL_FLAGS_WITH_VALUE:
+                index += 2
+                continue
+            if token.startswith("--") and "=" in token and token.split("=", 1)[0] in _CURL_FLAGS_WITH_VALUE:
+                index += 1
+                continue
+            if token.startswith("-"):
+                index += 1
+                continue
+            url = _url_from_token(token)
+            if url is not None:
+                urls.append(url)
+            index += 1
+
+    lines = chunk.splitlines()
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        match = _HEADER_LINE.match(stripped)
+        if match and match.group(1).casefold() not in {"http", "https"}:
+            pairs.append((match.group(1), match.group(2).strip()))
+            consumed.add(index)
+            continue
+        if (re.fullmatch(r"[A-Za-z0-9_-]+", stripped)
+                and index + 1 < len(lines) and index not in consumed):
+            value = lines[index + 1].strip()
+            if value and not _HEADER_LINE.match(value):
+                pairs.append((stripped, value))
+                consumed.update({index, index + 1})
+
+    if not urls:
+        pseudo = {}
+        for name, value in pairs:
+            key = name.strip().casefold()
+            if key in {":authority", ":path", ":scheme", "host"}:
+                pseudo[key] = str(value).strip()
+        path = pseudo.get(":path")
+        if not path:
+            match = _REQUEST_LINE.search(chunk)
+            if match:
+                path = match.group(1)
+        host = pseudo.get(":authority") or pseudo.get("host")
+        if path and path.startswith(("http://", "https://")):
+            url = _url_from_token(path)
+            if url is not None:
+                urls.append(url)
+        elif path and host:
+            scheme = pseudo.get(":scheme") or "https"
+            url = _url_from_token(f"{scheme}://{host}{path}")
+            if url is not None:
+                urls.append(url)
+        if not urls:
+            for index, line in enumerate(lines):
+                if index in consumed:
+                    continue
+                for candidate in urls_in(line):
+                    url = _url_from_token(candidate)
+                    if url is not None:
+                        urls.append(url)
+
+    return {"pairs": pairs, "urls": urls}
+
+
+def _split_chunks(text):
+    starts = [
+        match.start() for match in re.finditer(r"(?i)(?<![\w./-])curl(?:\.exe)?(?=\s)", text)
     ]
-    if len(requests) != 1:
-        raise ValueError("Copy the signed-in SoundCloud /me/library/all request as cURL")
-    values = parse_qs(requests[0].query).get("client_id", [])
-    auth = selected_headers(raw, {"authorization"}).get("authorization")
-    parsed = _credentials(auth, values[0] if len(values) == 1 else None)
-    browser_headers = _browser_headers(raw)
+    if starts:
+        chunks = []
+        if text[:starts[0]].strip():
+            chunks.append(text[:starts[0]].strip())
+        for index, start in enumerate(starts):
+            end = starts[index + 1] if index + 1 < len(starts) else len(text)
+            chunk = text[start:end].strip()
+            if chunk:
+                chunks.append(chunk)
+        return chunks
+    chunks = [part.strip() for part in re.split(r"\n\s*\n", text) if part.strip()]
+    return chunks or [text.strip()]
+
+
+def _safe_browser_headers(pairs):
+    headers = {}
+    for name, value in pairs:
+        key = str(name).strip().casefold()
+        if key not in _BROWSER_HEADER_LIMITS or value is None:
+            continue
+        normalized = str(value).strip()
+        if "\r" in normalized or "\n" in normalized:
+            raise SoundCloudRequestError(f"{key} request header contains a line break")
+        headers[key] = normalized
+    safe = {}
+    for name, value in headers.items():
+        if not value or len(value) > _BROWSER_HEADER_LIMITS[name]:
+            continue
+        if name == "origin" and value.rstrip("/") != "https://soundcloud.com":
+            continue
+        if name == "referer":
+            url = urlsplit(value)
+            if url.scheme != "https" or url.netloc != "soundcloud.com":
+                continue
+        if name == "x-datadome-clientid" and not re.fullmatch(r"[!-~]{1,4096}", value):
+            continue
+        safe[name] = value
+    return safe
+
+
+def _cookie_values(pairs):
+    return [str(value) for name, value in pairs if str(name).strip().casefold() == "cookie"]
+
+
+def _api_renewal_cookies(pairs):
+    cookies = cookies_from_header("; ".join(_cookie_values(pairs)))
+    names = {cookie["name"] for cookie in cookies}
+    if "oauth_token" in names and (names == {"oauth_token"}
+                                   or any(name.startswith("sc_") for name in names)):
+        return cookies
+    return []
+
+
+def parse_browser_request(raw):
+    if not isinstance(raw, str) or not raw.strip():
+        raise SoundCloudRequestError(
+            "Paste the SoundCloud library request (/me/library/all) as cURL", "request_missing"
+        )
+    if len(raw) > _MAX_REQUEST_CHARS:
+        raise SoundCloudRequestError("The SoundCloud request is too long", "request_invalid")
+    text = _normalize_request_text(raw)
+    chunks = [_parse_chunk(chunk) for chunk in _split_chunks(text)]
+    api_matches = []
+    page_matches = []
+    for chunk in chunks:
+        for url in chunk["urls"]:
+            host = url.netloc.lower()
+            if url.scheme == "https" and host == _API_HOST and url.path == "/me/library/all":
+                api_matches.append((chunk, url))
+            if (url.scheme == "https" and host == _PAGE_HOST
+                    and url.path.rstrip("/") == _PAGE_PATH):
+                page_matches.append(chunk)
+    if not api_matches:
+        raise SoundCloudRequestError(
+            "SoundCloud library request (/me/library/all) was not found. "
+            "Copy the signed-in SoundCloud library request as cURL.",
+            "request_missing",
+        )
+    selected = next(
+        (match for match in api_matches if "offset" not in parse_qs(match[1].query)),
+        api_matches[-1],
+    )
+    api_chunk, request_url = selected
+    values = parse_qs(request_url.query).get("client_id", [])
+    auth_values = [
+        str(value).strip() for name, value in api_chunk["pairs"]
+        if str(name).strip().casefold() == "authorization"
+    ]
+    if not auth_values:
+        auth_values = [
+            str(value).strip() for chunk in chunks for name, value in chunk["pairs"]
+            if str(name).strip().casefold() == "authorization"
+        ]
+    auth = auth_values[-1] if auth_values else None
+    if auth and ("\r" in auth or "\n" in auth):
+        raise SoundCloudRequestError(
+            "authorization request header contains a line break", "request_invalid"
+        )
+    try:
+        parsed = _credentials(auth, values[0] if len(values) == 1 else None)
+    except ValueError as exc:
+        raise SoundCloudRequestError(str(exc), "request_invalid") from None
+    try:
+        browser_headers = _safe_browser_headers(api_chunk["pairs"])
+        if not browser_headers:
+            browser_headers = _safe_browser_headers(
+                [pair for chunk in chunks for pair in chunk["pairs"]]
+            )
+    except ValueError:
+        raise
     if browser_headers:
         parsed["browser_headers"] = browser_headers
+    renewal = []
+    for chunk in page_matches:
+        renewal = cookies_from_header("; ".join(_cookie_values(chunk["pairs"])))
+        if renewal:
+            break
+    if not renewal:
+        renewal = _api_renewal_cookies(api_chunk["pairs"])
+    if renewal:
+        parsed["renewal_cookies"] = renewal
     return parsed
 
 
