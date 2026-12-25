@@ -439,6 +439,22 @@ def _status_payload(request, profile, connection=_UNSET):
     }
 
 
+def _same_public_origin(callback, frontend):
+    """Whether the browser-facing UI origin matches the OAuth callback origin.
+
+    A TLS-terminating proxy (Tailscale Funnel, nginx, ...) may forward plain
+    HTTP to uvicorn, so ``request.base_url`` can report ``http`` for a browser
+    that connected over HTTPS. Compare host and port instead, treating an
+    omitted Host port as the public default port.
+    """
+    if (callback.hostname or "").lower() != (frontend.hostname or "").lower():
+        return False
+    callback_port = callback.port or (443 if callback.scheme == "https" else 80)
+    if frontend.port is not None:
+        return frontend.port == callback_port
+    return callback_port in {80, 443}
+
+
 def _callback_id(profile):
     # SoundCloud and Spotify register one redirect URI per application. The
     # signed-in profile is selected by the OAuth state and verified by the
@@ -552,11 +568,7 @@ def connect(account_id: str, request: Request, body: dict | None = Body(default=
             uri = _redirect_uri(request, _callback_id(profile))
             callback = urlsplit(uri)
             frontend = urlsplit(str(request.base_url))
-            if owner_session is not None and (
-                callback.scheme != frontend.scheme or callback.hostname != frontend.hostname
-                or (callback.port or (443 if callback.scheme == "https" else 80))
-                != (frontend.port or (443 if frontend.scheme == "https" else 80))
-            ):
+            if owner_session is not None and not _same_public_origin(callback, frontend):
                 raise HTTPException(
                     status_code=400,
                     detail=f"Open SoundPush at {callback.scheme}://{callback.netloc} and sign in there before connecting this account.",
