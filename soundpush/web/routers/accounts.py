@@ -1178,6 +1178,22 @@ def soundcloud_enable_browser(account_id: str, request: Request, body: dict = Bo
     return _status_values(profile.provider, status)
 
 
+@router.post("/api/accounts/{account_id}/soundcloud/browser/validate")
+def soundcloud_validate_browser(account_id: str, request: Request, body: dict = Body(...)):
+    profile, connector = _provider_connector(request, account_id, "soundcloud")
+    with request.app.state.account_profiles.activate(profile.id):
+        status = connector.validate_browser(body.get("headers", ""), body.get("page_request", ""))
+    if status.state == "connected":
+        return {
+            "state": "connected", "username": status.detail,
+            "detail": status.detail, "error_code": None,
+        }
+    return {
+        "state": "error", "username": None,
+        "detail": redact_text(status.detail), "error_code": status.error_code,
+    }
+
+
 @router.post("/api/accounts/{account_id}/qqmusic/browser")
 def qqmusic_enable_browser(account_id: str, request: Request, body: dict = Body(...)):
     profile, connector = _provider_connector(request, account_id, "qqmusic")

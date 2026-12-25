@@ -15,7 +15,9 @@ from soundpush.engine.targets.soundcloud import SoundCloudWebTarget
 from soundpush.services.account_profiles import AccountProfileStore
 from soundpush.services.settings import SettingsStore
 from soundpush.soundcloud_renewal import parse_page_request
-from soundpush.soundcloud_web import WEB_API, WEB_SESSION_FILENAME, SoundCloudWeb, parse_browser_request
+from soundpush.soundcloud_web import (
+    WEB_API, WEB_SESSION_FILENAME, SoundCloudRequestError, SoundCloudWeb, parse_browser_request,
+)
 from soundpush.web import create_app
 
 
@@ -362,3 +364,180 @@ def test_browser_write_classifies_verification_without_following_it(monkeypatch,
     assert "captcha-delivery" not in str(caught.value)
     assert "challenge=example" not in str(caught.value)
     assert calls == [("POST", "api-v2.soundcloud.com")]
+
+
+def combined_pasted(token):
+    return (
+        f"curl '{WEB_API}/me/library/all?client_id={BOOKMARK}&limit=10' \\\n"
+        f"  -H 'authorization: OAuth {token}' \\\n"
+        "  -H 'User-Agent: Mozilla/5.0 Firefox/162.0' \\\n"
+        "  --compressed\n"
+        "curl 'https://soundcloud.com/you/sets' \\\n"
+        f"  -H 'cookie: oauth_token={token}; sc_session=fixture' \\\n"
+        "  -H 'User-Agent: Mozilla/5.0 Firefox/162.0' \\\n"
+        "  --compressed"
+    )
+
+
+@pytest.mark.parametrize("page_first", [False, True])
+def test_combined_copy_all_curl_parses_both_requests_in_any_order(page_first):
+    blob = combined_pasted("token")
+    if page_first:
+        page, api = blob.split("curl 'https://soundcloud.com/you/sets'", 1)
+        blob = "curl 'https://soundcloud.com/you/sets'" + api + "\n" + page.rstrip("\n")
+    parsed = parse_browser_request(blob)
+    assert parsed["authorization"] == "OAuth token"
+    assert parsed["client_id"] == BOOKMARK
+    assert parsed["browser_headers"] == {"user-agent": "Mozilla/5.0 Firefox/162.0"}
+    assert [(cookie["name"], cookie["value"]) for cookie in parsed["renewal_cookies"]] == [
+        ("oauth_token", "token"), ("sc_session", "fixture"),
+    ]
+
+
+def test_combined_headers_and_cmd_curl_formats_parse():
+    headers_only = (
+        "authorization: OAuth token\n"
+        "user-agent: Mozilla/5.0 Chrome/130.0\n"
+        ":authority: api-v2.soundcloud.com\n"
+        ":path: /me/library/all?client_id=browser-client-id&limit=10\n"
+        ":scheme: https\n\n"
+        "cookie: oauth_token=token; sc_session=fixture\n"
+        ":authority: soundcloud.com\n"
+        ":path: /you/sets\n"
+        ":scheme: https"
+    )
+    parsed = parse_browser_request(headers_only)
+    assert parsed["authorization"] == "OAuth token"
+    assert parsed["client_id"] == BOOKMARK
+    assert [cookie["name"] for cookie in parsed["renewal_cookies"]] == ["oauth_token", "sc_session"]
+
+    cmd = (
+        f'curl ^"{WEB_API}/me/library/all?client_id={BOOKMARK}&limit=10^" ^\n'
+        '  -H ^"authorization: OAuth token^" ^\n'
+        '  -H ^"user-agent: Mozilla/5.0 Edge/130.0^"\n'
+        'curl ^"https://soundcloud.com/you/sets^" ^\n'
+        '  -b ^"oauth_token=token; sc_session=fixture^"'
+    )
+    assert parse_browser_request(cmd)["renewal_cookies"] == [
+        {"name": "oauth_token", "value": "token", "url": "https://soundcloud.com/", "secure": True},
+        {"name": "sc_session", "value": "fixture", "url": "https://soundcloud.com/", "secure": True},
+    ]
+
+
+def test_browser_input_error_codes_and_api_cookie_fallback(tmp_path, monkeypatch):
+    from soundpush.services.accounts.soundcloud import SoundCloudConnector
+    from soundpush.services.settings import SettingsStore
+
+    with pytest.raises(SoundCloudRequestError) as missing:
+        parse_browser_request("not a SoundCloud request")
+    assert missing.value.error_code == "request_missing"
+    with pytest.raises(SoundCloudRequestError) as invalid:
+        parse_browser_request(pasted("token").replace("OAuth", "Bearer"))
+    assert invalid.value.error_code == "request_invalid"
+
+    store = SettingsStore(dir=tmp_path, project_env=False)
+    connector = SoundCloudConnector(store)
+    assert connector.enable_browser("").error_code == "request_missing"
+    assert connector.enable_browser(pasted("token")).error_code == "page_missing"
+    assert connector.enable_browser(
+        pasted("token").replace("OAuth", "Bearer")
+    ).error_code == "request_invalid"
+
+    fallback = parse_browser_request(
+        f"curl '{WEB_API}/me/library/all?client_id={BOOKMARK}&limit=10' "
+        "-H 'authorization: OAuth token' "
+        "-H 'cookie: oauth_token=token; sc_session=fixture'"
+    )
+    assert [cookie["name"] for cookie in fallback["renewal_cookies"]] == ["oauth_token", "sc_session"]
+
+
+def test_soundcloud_browser_validation_reports_profile_without_saving(tmp_path, monkeypatch):
+    for key in ("SOUNDCLOUD_CLIENT_ID", "SOUNDCLOUD_CLIENT_SECRET", "SOUNDCLOUD_TOKEN_FILE",
+                "SOUNDCLOUD_WEB_SESSION_FILE", "SOUNDCLOUD_PREFER_BROWSER"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr("soundpush.web.load_dotenv", lambda: False)
+    settings = SettingsStore(tmp_path)
+    profiles = AccountProfileStore(settings, providers=["soundcloud"])
+    second = profiles.create("soundcloud", "Browser listener")
+
+    def request(method, url, *, authorization, body=None, **kwargs):
+        assert method == "GET" and urlsplit(url).path == "/me"
+        assert authorization == "OAuth correct"
+        return {"id": 1, "username": "listener"}
+
+    monkeypatch.setattr(soundcloud_web, "_request", request)
+    session_file = profiles.profile_dir(second.id) / WEB_SESSION_FILENAME
+    with TestClient(create_app(settings=settings, account_profiles=profiles)) as client:
+        route = f"/api/accounts/{second.id}/soundcloud/browser"
+        validate = route + "/validate"
+        response = client.post(validate, json={"headers": combined_pasted("correct")})
+        assert response.status_code == 200
+        assert response.json() == {
+            "state": "connected", "username": "listener",
+            "detail": "listener", "error_code": None,
+        }
+        assert "correct" not in response.text
+        assert not session_file.exists()
+        rows = {account["id"]: account for account in client.get("/api/accounts").json()}
+        assert rows[second.id]["browser_mode"] is False
+
+        failures = [
+            ({}, "request_missing"),
+            ({"headers": "garbage"}, "request_missing"),
+            ({"headers": pasted("correct")}, "page_missing"),
+            ({"headers": pasted("correct").replace("OAuth", "Bearer"),
+              "page_request": pasted_page("correct")}, "request_invalid"),
+        ]
+        for payload, code in failures:
+            failure = client.post(validate, json=payload)
+            assert failure.status_code == 200
+            assert failure.json() == {
+                "state": "error", "username": None, "detail": failure.json()["detail"],
+                "error_code": code,
+            }
+            assert isinstance(failure.json()["detail"], str) and failure.json()["detail"]
+            assert "correct" not in failure.text
+        assert not session_file.exists()
+
+        def limited(*args, **kwargs):
+            raise soundcloud.SoundCloudTransient("SoundCloud returned HTTP 429", retry_after=5)
+
+        monkeypatch.setattr(soundcloud_web, "_request", limited)
+        failure = client.post(validate, json={"headers": combined_pasted("correct")})
+        assert failure.status_code == 200
+        assert failure.json()["state"] == "error"
+        assert failure.json()["username"] is None
+        assert failure.json()["error_code"] == "rate_limited"
+        assert not session_file.exists()
+
+
+def test_soundcloud_enable_accepts_one_combined_request_blob(tmp_path, monkeypatch):
+    for key in ("SOUNDCLOUD_CLIENT_ID", "SOUNDCLOUD_CLIENT_SECRET", "SOUNDCLOUD_TOKEN_FILE",
+                "SOUNDCLOUD_WEB_SESSION_FILE", "SOUNDCLOUD_PREFER_BROWSER"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr("soundpush.web.load_dotenv", lambda: False)
+    settings = SettingsStore(tmp_path)
+    profiles = AccountProfileStore(settings, providers=["soundcloud"])
+    second = profiles.create("soundcloud", "Browser listener")
+
+    def request(method, url, *, authorization, body=None, **kwargs):
+        assert method == "GET" and urlsplit(url).path == "/me"
+        assert authorization == "OAuth combined"
+        return {"id": 1, "username": "listener"}
+
+    monkeypatch.setattr(soundcloud_web, "_request", request)
+    session_file = profiles.profile_dir(second.id) / WEB_SESSION_FILENAME
+    with TestClient(create_app(settings=settings, account_profiles=profiles)) as client:
+        route = f"/api/accounts/{second.id}/soundcloud/browser"
+        response = client.post(route, json={"headers": combined_pasted("combined")})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["state"] == "connected"
+        assert body["detail"] == "listener"
+        assert "combined" not in response.text
+        session = soundcloud.read_private(session_file)
+        assert session["authorization"] == "OAuth combined"
+        assert session["user_id"] == "1"
+        assert [cookie["name"] for cookie in session["renewal_cookies"]] == [
+            "oauth_token", "sc_session",
+        ]

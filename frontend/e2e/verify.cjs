@@ -1959,9 +1959,16 @@ async function main() {
           name: 'SoundCloud', auth_error: true, error: 'SoundCloud requested browser verification.',
         }] } }],
       } }))
+      await page.route('**/api/accounts/soundcloud/soundcloud/browser/validate', async route => {
+        const values = route.request().postDataJSON()
+        if (values.headers !== 'library fixture\npage fixture') {
+          return route.fulfill({ json: { state: 'error', username: null, detail: 'Missing requests', error_code: 'request_missing' } })
+        }
+        await route.fulfill({ json: { state: 'connected', username: 'soundcloud-user', detail: 'soundcloud-user', error_code: null } })
+      })
       await page.route('**/api/accounts/soundcloud/soundcloud/browser', async route => {
         const values = route.request().postDataJSON()
-        if (values.headers !== 'library fixture' || values.page_request !== 'page fixture') throw new Error('Unexpected refresh payload')
+        if (values.headers !== 'library fixture\npage fixture' || values.page_request !== undefined) throw new Error('Unexpected refresh payload')
         soundcloud.browser_session_updated_at = 30
         await route.fulfill({ json: { state: 'connected', detail: null } })
       })
@@ -1978,8 +1985,8 @@ async function main() {
       ])
       await providerTab.waitForURL(libraryUrl)
       await providerTab.close()
-      await repair.getByLabel('Raw request headers').fill('library fixture')
-      await repair.getByLabel('SoundCloud playlist page request').fill('page fixture')
+      await repair.getByRole('textbox', { name: 'SoundCloud requests' }).fill('library fixture\npage fixture')
+      await repair.getByText('Account: soundcloud-user', { exact: true }).waitFor()
       await repair.getByRole('button', { name: 'Refresh browser session' }).click()
       await repair.waitFor({ state: 'hidden' })
       await page.getByRole('heading', { name: 'Needs attention' }).waitFor({ state: 'hidden' })

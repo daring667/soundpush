@@ -22,6 +22,15 @@ def _cookie_name(name):
             and not name.startswith(("_ga", "_gid", "_fbp", "datadome")))
 
 
+def cookies_from_header(cookie):
+    cookies = {}
+    for part in (cookie or "").split(";"):
+        name, _, value = part.strip().partition("=")
+        if _cookie_name(name) and re.fullmatch(r"[!-~]{1,4096}", value):
+            cookies[name] = {"name": name, "value": value, "url": ORIGIN + "/", "secure": True}
+    return list(cookies.values())
+
+
 def parse_page_request(raw):
     if not isinstance(raw, str) or not raw or len(raw) > 128_000:
         raise ValueError("Paste the SoundCloud playlist page request for renewal.")
@@ -34,14 +43,10 @@ def parse_page_request(raw):
         match = re.search(r"(?:^|\s)(?:-b|--cookie)\s+(?:'([^']*)'|\"([^\"]*)\")", raw)
         if match:
             cookie = next(group for group in match.groups() if group is not None)
-    cookies = {}
-    for part in (cookie or "").split(";"):
-        name, _, value = part.strip().partition("=")
-        if _cookie_name(name) and re.fullmatch(r"[!-~]{1,4096}", value):
-            cookies[name] = {"name": name, "value": value, "url": ORIGIN + "/", "secure": True}
+    cookies = cookies_from_header(cookie)
     if not cookies:
         raise ValueError("The SoundCloud playlist page request contains no cookies.")
-    return list(cookies.values())
+    return cookies
 
 
 def renew_on_site(cookies, old_authorization, client_id):

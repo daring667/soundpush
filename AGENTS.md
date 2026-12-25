@@ -326,6 +326,10 @@ pnpm -C frontend exec playwright install chromium
   браузерные cookies (`YTMUSIC_PREFER_BROWSER`, `YTMUSIC_BROWSER_AUTH`).
 - **SoundCloud** — OAuth redirect (токен в `soundcloud_oauth.json`) или браузерная сессия
   (`SOUNDCLOUD_PREFER_BROWSER`, `SOUNDCLOUD_WEB_SESSION_FILE`); app credentials из env сервера.
+  Браузерный вход принимает один combined-блоб с cURL/заголовками обоих запросов
+  (`/me/library/all` и `soundcloud.com/you/sets`), поддерживает `Copy all as cURL` и live-валидацию
+  через `POST /api/accounts/{id}/soundcloud/browser/validate` (`request_missing`, `page_missing`,
+  `request_invalid`).
 - Изменения в общих файлах engine держать минимальными; не трогать `engine/matching.py`,
   `runner.py`, `base.py` без необходимости.
 
@@ -406,7 +410,10 @@ pnpm -C frontend exec playwright install chromium
   через `ProfileSettings` (без записи в пользовательские settings); перед сохранением токена —
   preflight (`playlists` YouTube Data API v3), отказ провайдера не оставляет `connected`.
 - **SoundCloud**: общие `SOUNDCLOUD_CLIENT_ID/SECRET`, redirect OAuth через постоянный callback;
-  ошибка проверки браузера → `provider_verification_required`.
+  ошибка проверки браузера → `provider_verification_required`. Бесплатный браузерный вход —
+  основной экран при `config_missing`/`browser_mode`: один paste-бокс, автоподбор обоих запросов,
+  live-валидация с именем аккаунта, мобильная подсказка; ошибки разбора →
+  `request_missing`/`page_missing`/`request_invalid`.
 - **Spotify**: общие `SPOTIFY_CLIENT_ID/SECRET` включают redirect OAuth по умолчанию для всех
   профилей (auto-start вкладки как у SoundCloud, callback всегда `/oauth/spotify/callback`);
   без серверного приложения или при `SPOTIFY_AUTH_MODE=cookie` остаётся cookie-режим

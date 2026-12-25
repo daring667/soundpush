@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { autoStartsOAuthRedirect, closeBlankPopup, preopenOAuthWindow, preopenSoundCloudWindow } from '../src/lib/connectPopup.ts'
+import { canSwitchSoundcloudToOAuth, isSoundcloudBrowserPrimary, showsSoundcloudOAuth, soundcloudBrowserErrorKind } from '../src/lib/soundcloudBrowser.ts'
 import { detectSpotifyGuideBrowser, isHandheldDevice } from '../src/lib/spotifyConnect.ts'
 
 test('Spotify guide detects handheld browsers and defaults to the right browser tab', () => {
@@ -51,6 +52,33 @@ test('SoundCloud pre-opens a blank tab only for its redirect flow and closes it 
   } finally {
     ;(globalThis as { window?: unknown }).window = originalWindow
   }
+})
+
+test('SoundCloud browser sign-in is primary without an OAuth app or once browser mode is on', () => {
+  const oauthReady = { error_code: null, browser_mode: false, callback_url: 'https://example.test/callback' }
+  assert.equal(isSoundcloudBrowserPrimary(oauthReady), false)
+  assert.equal(showsSoundcloudOAuth(oauthReady), true)
+  assert.equal(canSwitchSoundcloudToOAuth(oauthReady), true)
+
+  const missingApp = { ...oauthReady, error_code: 'config_missing', callback_url: null }
+  assert.equal(isSoundcloudBrowserPrimary(missingApp), true)
+  assert.equal(showsSoundcloudOAuth(missingApp), false)
+  assert.equal(canSwitchSoundcloudToOAuth(missingApp), false)
+
+  const browserOn = { ...oauthReady, browser_mode: true }
+  assert.equal(isSoundcloudBrowserPrimary(browserOn), true)
+  assert.equal(showsSoundcloudOAuth(browserOn), false)
+  assert.equal(canSwitchSoundcloudToOAuth(browserOn), true)
+})
+
+test('SoundCloud browser errors keep dedicated guidance and share the rest', () => {
+  assert.equal(soundcloudBrowserErrorKind('request_missing'), 'request_missing')
+  assert.equal(soundcloudBrowserErrorKind('page_missing'), 'page_missing')
+  assert.equal(soundcloudBrowserErrorKind('request_invalid'), 'request_invalid')
+  assert.equal(soundcloudBrowserErrorKind('provider_verification_required'), 'provider_verification_required')
+  assert.equal(soundcloudBrowserErrorKind('access_denied'), 'shared')
+  assert.equal(soundcloudBrowserErrorKind('rate_limited'), 'shared')
+  assert.equal(soundcloudBrowserErrorKind(null), 'shared')
 })
 
 test('redirect sign-in auto-starts for configured SoundCloud and Spotify accounts only', () => {

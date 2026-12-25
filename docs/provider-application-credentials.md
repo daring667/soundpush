@@ -39,17 +39,21 @@ syncs metadata only and never downloads audio from Spotify.
 
 ### Browser session
 
-In **Accounts → SoundCloud → Connect**, expand **No-quota mode**. Open your
-[SoundCloud playlists](https://soundcloud.com/you/sets) in a signed-in browser.
-Open Developer Tools → **Network**, reload the page, then copy the request to
-`api-v2.soundcloud.com/me/library/all` using **Copy as cURL (bash)**. Paste it
-into SoundPush. In **Network → Doc**, copy the `soundcloud.com/you/sets`
-document request as **Copy as cURL (bash)** and paste it into the renewal
-field. Both requests are required and must come from the same signed-in tab.
-SoundPush saves the authorization header, client ID, supplied site cookies,
-and the copied request's non-secret browser context (User-Agent,
-Accept-Language, Referer, Origin, and x-datadome-clientid) privately for that
-profile.
+In **Accounts → SoundCloud → Connect**, open **SoundCloud browser sign-in**
+(this is the primary path when no SoundCloud OAuth application is configured).
+Open your [SoundCloud playlists](https://soundcloud.com/you/sets) in a signed-in
+browser. Open Developer Tools → **Network**, reload the page, then copy the
+request to `api-v2.soundcloud.com/me/library/all` using **Copy as cURL (bash)**
+and also copy the `soundcloud.com/you/sets` document request as cURL. Paste
+one or both requests into the single **SoundCloud requests** field, or select
+both requests and use **Copy all as cURL (bash)**. SoundPush checks the pasted
+requests automatically and shows the SoundCloud account name before you press
+**Connect SoundCloud**. Both requests are required and must come from the same
+signed-in tab (cookies from the library request are accepted only when they
+include the SoundCloud session token). SoundPush saves the authorization
+header, client ID, supplied site cookies, and the copied request's non-secret
+browser context (User-Agent, Accept-Language, Referer, Origin, and
+x-datadome-clientid) privately for that profile.
 
 When a token has been stored for about 50 minutes, SoundPush tries to renew it
 before the next web API call. It also attempts renewal after HTTP 401. It opens
