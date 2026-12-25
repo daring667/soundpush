@@ -48,6 +48,9 @@ export interface Account {
   playlist_browser?: { login_url: string; request_hint: string; active: boolean }
   state: AccountState
   detail: string | null
+  /** Typed status failure from the connector (e.g. config_missing). */
+  error_code?: string | null
+  error_id?: string | null
   /** Whether this service can be a sync/transfer peer (reads and writes tracks).
    * False for history services like Last.fm, which have no playlists to write.
    * The transfer pickers filter on this, then on the account's capabilities. */

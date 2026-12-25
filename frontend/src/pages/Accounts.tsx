@@ -141,8 +141,10 @@ export default function Accounts() {
     setAdding(true)
     setAddError(null)
     try {
-      setSetup(await api.addAccount(provider, ''))
-      setSetupPopup(popup)
+      const account = await api.addAccount(provider, '')
+      if (popup && account.error_code === 'config_missing') closeBlankPopup(popup)
+      setSetup(account)
+      setSetupPopup(account.error_code === 'config_missing' ? null : popup)
       void refresh()
     } catch (err) {
       closeBlankPopup(popup)

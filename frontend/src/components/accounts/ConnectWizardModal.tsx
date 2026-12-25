@@ -679,11 +679,12 @@ export function ConnectWizardModal({ account, open, preopenedWindow, onClose, on
       )
       return missingRequired ? null : 'device'
     }
-    if (account.provider === 'soundcloud' && account.auth_kind === 'oauth_redirect' && !account.browser_mode) {
+    if (account.provider === 'soundcloud' && account.auth_kind === 'oauth_redirect' && !account.browser_mode
+      && account.error_code !== 'config_missing') {
       return 'redirect'
     }
     return null
-  }, [account.auth_kind, account.browser_mode, account.provider, setupAccount.fields])
+  }, [account.auth_kind, account.browser_mode, account.error_code, account.provider, setupAccount.fields])
   const hasPersistedActive = Boolean(account.connection && isActiveAttempt(account.connection))
   const autoStartPending = Boolean(
     autoStartKind && !attempt && !error && !directResult && !showSuccess && !hasPersistedActive,
@@ -714,6 +715,7 @@ export function ConnectWizardModal({ account, open, preopenedWindow, onClose, on
             preopenedWindow.location.href = res.url
           } catch {
             // Fall back to the visible "Continue to sign in" link below.
+            closeBlankPopup(preopenedWindow)
           }
         }
         setAttempt({
@@ -743,9 +745,11 @@ export function ConnectWizardModal({ account, open, preopenedWindow, onClose, on
           qr_svg: res.qr_svg,
         })
       } else {
+        closeBlankPopup(preopenedWindow)
         setError(t("Unexpected response from the server."))
       }
     } catch (err) {
+      closeBlankPopup(preopenedWindow)
       const failure = connectionErrorText(err)
       setError(failure.message)
       setErrorCode(failure.code)
