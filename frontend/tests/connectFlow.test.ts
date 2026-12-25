@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { closeBlankPopup, preopenSoundCloudWindow } from '../src/lib/connectPopup.ts'
+import { autoStartsOAuthRedirect, closeBlankPopup, preopenOAuthWindow, preopenSoundCloudWindow } from '../src/lib/connectPopup.ts'
 import { detectSpotifyGuideBrowser, isHandheldDevice } from '../src/lib/spotifyConnect.ts'
 
 test('Spotify guide detects handheld browsers and defaults to the right browser tab', () => {
@@ -41,6 +41,8 @@ test('SoundCloud pre-opens a blank tab only for its redirect flow and closes it 
     assert.deepEqual(opened, [['about:blank', '_blank']])
     assert.equal(preopenSoundCloudWindow('spotify'), null)
     assert.equal(preopenSoundCloudWindow('ytmusic'), null)
+    assert.equal(preopenOAuthWindow('spotify'), popup)
+    assert.equal(preopenOAuthWindow('ytmusic'), null)
     closeBlankPopup(openedPopup)
     assert.equal(closed, 1)
     href = 'https://soundcloud.com/connect'
@@ -49,4 +51,14 @@ test('SoundCloud pre-opens a blank tab only for its redirect flow and closes it 
   } finally {
     ;(globalThis as { window?: unknown }).window = originalWindow
   }
+})
+
+test('redirect sign-in auto-starts for configured SoundCloud and Spotify accounts only', () => {
+  const base = { provider: 'spotify', auth_kind: 'oauth_redirect', browser_mode: false, error_code: null }
+  assert.equal(autoStartsOAuthRedirect(base), true)
+  assert.equal(autoStartsOAuthRedirect({ ...base, error_code: 'config_missing' }), false)
+  assert.equal(autoStartsOAuthRedirect({ ...base, auth_kind: 'token_paste' }), false)
+  assert.equal(autoStartsOAuthRedirect({ ...base, provider: 'soundcloud' }), true)
+  assert.equal(autoStartsOAuthRedirect({ ...base, provider: 'soundcloud', browser_mode: true }), false)
+  assert.equal(autoStartsOAuthRedirect({ ...base, provider: 'ytmusic', auth_kind: 'oauth_device' }), false)
 })

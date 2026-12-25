@@ -1738,5 +1738,9 @@
   "⇄ N-WAY": "⇄ N-WAY",
   "≤{{jobMax}} adds / pass · append-only": "≤{{jobMax}} thêm / vượt qua · chỉ nối thêm",
   "≤{{jobMax}} adds / pass · removals not mirrored": "≤{{jobMax}} thêm / vượt qua · xóa không được phản ánh",
-  "≤{{jobMax}} adds, ≤{{jobMax2}} removals / pass{{removalNote}}": "∼{{jobMax}} thêm, ∼{{jobMax2}} loại bỏ / pass{{removalNote}}"
+  "≤{{jobMax}} adds, ≤{{jobMax2}} removals / pass{{removalNote}}": "∼{{jobMax}} thêm, ∼{{jobMax2}} loại bỏ / pass{{removalNote}}",
+  "Spotify uses a shared Spotify OAuth app configured once by the SoundPush administrator.": "Spotify dùng ứng dụng OAuth dùng chung được quản trị viên SoundPush thiết lập một lần.",
+  "Click Connect, then continue to sign in on Spotify in the new tab.": "Nhấn Kết nối, rồi tiếp tục đăng nhập Spotify trong tab mới.",
+  "If the service asks for a browser verification, complete it in Spotify and try again.": "Nếu dịch vụ yêu cầu xác minh trong trình duyệt, hãy hoàn tất trên Spotify rồi thử lại.",
+  "If the service reports that it isn't configured, ask the administrator to set the server's Spotify client ID and secret.": "Nếu dịch vụ báo chưa được cấu hình, hãy nhờ quản trị viên thiết lập client ID và mã bí mật của Spotify trên máy chủ."
 }

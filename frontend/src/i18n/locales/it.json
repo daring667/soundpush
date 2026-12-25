@@ -1773,5 +1773,9 @@
   "⇄ N-WAY": "⇄ N-VIA",
   "≤{{jobMax}} adds / pass · append-only": "≤{{jobMax}} aggiunge / passa · solo accodamento",
   "≤{{jobMax}} adds / pass · removals not mirrored": "≤{{jobMax}} aggiunge/passa · rimozioni non specchiate",
-  "≤{{jobMax}} adds, ≤{{jobMax2}} removals / pass{{removalNote}}": "≤{{jobMax}} aggiunge, ≤{{jobMax2}} rimuove/passa{{removalNote}}"
+  "≤{{jobMax}} adds, ≤{{jobMax2}} removals / pass{{removalNote}}": "≤{{jobMax}} aggiunge, ≤{{jobMax2}} rimuove/passa{{removalNote}}",
+  "Spotify uses a shared Spotify OAuth app configured once by the SoundPush administrator.": "Spotify usa un'app OAuth condivisa configurata una volta dall'amministratore di SoundPush.",
+  "Click Connect, then continue to sign in on Spotify in the new tab.": "Fai clic su Connetti, poi continua ad accedere a Spotify nella nuova scheda.",
+  "If the service asks for a browser verification, complete it in Spotify and try again.": "Se il servizio chiede una verifica nel browser, completala su Spotify e riprova.",
+  "If the service reports that it isn't configured, ask the administrator to set the server's Spotify client ID and secret.": "Se il servizio segnala di non essere configurato, chiedi all'amministratore di configurare l'ID client e il segreto Spotify sul server."
 }

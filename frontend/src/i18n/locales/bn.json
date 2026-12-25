@@ -1738,5 +1738,9 @@
   "⇄ N-WAY": "⇄ N-ওয়ে",
   "≤{{jobMax}} adds / pass · append-only": "≤{{jobMax}} যোগ/পাস · শুধুমাত্র যোগ করা",
   "≤{{jobMax}} adds / pass · removals not mirrored": "≤{{jobMax}} যোগ / পাস · অপসারণ মিরর করা হয় না",
-  "≤{{jobMax}} adds, ≤{{jobMax2}} removals / pass{{removalNote}}": "≤{{jobMax}} যোগ করে, ≤{{jobMax2}} অপসারণ / pass{{removalNote}}"
+  "≤{{jobMax}} adds, ≤{{jobMax2}} removals / pass{{removalNote}}": "≤{{jobMax}} যোগ করে, ≤{{jobMax2}} অপসারণ / pass{{removalNote}}",
+  "Spotify uses a shared Spotify OAuth app configured once by the SoundPush administrator.": "Spotify SoundPush প্রশাসক একবার সেট করা একটি শেয়ার্ড Spotify OAuth অ্যাপ ব্যবহার করে।",
+  "Click Connect, then continue to sign in on Spotify in the new tab.": "সংযোগে ক্লিক করুন, তারপর নতুন ট্যাবে Spotify-এ সাইন ইন চালিয়ে যান।",
+  "If the service asks for a browser verification, complete it in Spotify and try again.": "সার্ভিস ব্রাউজার যাচাই চাইলে Spotify-এ সম্পন্ন করে আবার চেষ্টা করুন।",
+  "If the service reports that it isn't configured, ask the administrator to set the server's Spotify client ID and secret.": "সার্ভিস যদি জানায় যে এটি কনফিগার করা হয়নি, তবে প্রশাসককে সার্ভারে Spotify ক্লায়েন্ট আইডি ও সিক্রেট সেট করতে বলুন।"
 }

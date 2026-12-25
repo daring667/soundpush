@@ -1,10 +1,39 @@
-# SoundCloud and Last.fm application credentials
+# Spotify, SoundCloud, and Last.fm application credentials
 
 The operator of a SoundPush deployment can configure one application per
 provider. Each listener authorizes their own account in **Accounts**.
 Application secrets stay on the server. Set the variables in the deployment
 environment (or the optional `.env` file for Docker Compose), then restart
 SoundPush to load them.
+
+## Spotify
+
+1. In **Accounts → Spotify → Connect** the callback URL is shown in the
+   wizard and returned by the API as `callback_url`. Set `SOUNDPUSH_PUBLIC_URL`
+   to the browser-visible base URL when SoundPush runs behind a reverse proxy.
+2. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
+   and add this exact Redirect URI: `https://<host>/oauth/spotify/callback`
+   (for example `https://soundpush.example.com/oauth/spotify/callback`).
+   Every SoundPush profile uses this same callback; the OAuth state selects the
+   profile.
+3. Set `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` on the server. Setting
+   `SPOTIFY_AUTH_MODE=oauth` is optional when both values are present; the
+   shared redirect app is then used automatically for every profile. The
+   client ID and secret are never shown to listeners or saved in their
+   settings.
+4. In **Accounts**, connect the Spotify profile and approve access on Spotify.
+   Each additional Spotify profile uses the same application and callback.
+   Spotify Development Mode apps require each listener account to be added as
+   a test user (up to 25) in the dashboard.
+5. Select playlists in **Playlists**, **Transfers**, or **Syncs**. Spotify
+   grants the full playlist read/write and library scope on connect, so the
+   account can be a source, destination, or N-way peer.
+
+If no shared Spotify application is configured, or `SPOTIFY_AUTH_MODE=cookie`
+is set explicitly, the wizard keeps the legacy signed-in browser-session flow
+(`sp_dc`). Subscriptions are not required for playlist metadata, but Spotify
+Premium is required for playback control endpoints. SoundPush transfers and
+syncs metadata only and never downloads audio from Spotify.
 
 ## SoundCloud
 
