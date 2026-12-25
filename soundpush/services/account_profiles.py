@@ -304,19 +304,23 @@ class ProfileSettings:
         with _ENV_LOCK:
             keys = PROVIDER_KEYS[self.profile.provider]
             root = self._profiles.settings.load()
+            # Empty legacy values used to clear or bypass wizard fields; they
+            # must not shadow deployment-level shared app config (or the
+            # profile's own saved value) after server-managed fields were
+            # introduced.
             values = {
                 key: root[key]
                 for key in keys
-                if key in root
+                if key in root and root[key] not in (None, "")
             }
             if getattr(self._profiles, "_isolated_env", False):
                 base = self._profiles._base_environment
                 for key in keys:
-                    if key not in values and key in base:
+                    if not values.get(key) and key in base and base[key] not in (None, ""):
                         values[key] = base[key]
             else:
                 for key in keys:
-                    if key not in values and key in os.environ:
+                    if not values.get(key) and key in os.environ and os.environ[key] not in (None, ""):
                         values[key] = os.environ[key]
             return values
 
@@ -452,7 +456,10 @@ class AccountProfileStore:
             raise KeyError(f"unknown account profile: {identity}")
         keys = PROVIDER_KEYS[profile.provider]
         base_fallback = {key: value for key, value in self._base_environment.items() if key in keys}
-        root_fallback = {key: value for key, value in self.settings.load().items() if key in keys}
+        root_fallback = {
+            key: value for key, value in self.settings.load().items()
+            if key in keys and value not in (None, "")
+        }
         if profile.is_default:
             fallback = base_fallback
             fallback.update(root_fallback)
