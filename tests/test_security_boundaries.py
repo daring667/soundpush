@@ -63,6 +63,22 @@ def test_rejected_host_names_host_and_fix(tmp_path, monkeypatch):
             assert "must be an absolute http(s) URL" in response.json()["detail"]
 
 
+def test_alias_host_redirects_browser_pages_to_canonical_public_url(tmp_path, monkeypatch):
+    monkeypatch.setenv("SOUNDPUSH_PUBLIC_URL", "https://soundpush.example.test:8443")
+    monkeypatch.setenv("SOUNDPUSH_ALLOWED_HOSTS", "old.example.test")
+    app = create_app(settings=SettingsStore(dir=tmp_path, project_env=False))
+    with TestClient(app) as client:
+        redirect = client.get(
+            "/accounts?tab=1", headers={"host": "old.example.test"}, follow_redirects=False,
+        )
+        assert redirect.status_code == 308
+        assert redirect.headers["location"] == "https://soundpush.example.test:8443/accounts?tab=1"
+        # Health, API and OAuth routes are never redirected.
+        assert client.get("/health", headers={"host": "old.example.test"}).status_code == 200
+        assert client.get("/api/auth/session", headers={"host": "old.example.test"}).status_code == 200
+        assert client.get("/oauth/soundcloud/callback", headers={"host": "old.example.test"}).status_code in {200, 400}
+
+
 def test_stream_limit_precedes_form_parsing(tmp_path, monkeypatch):
     from soundpush.web import security
 

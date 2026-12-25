@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from starlette._utils import get_route_path
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, RedirectResponse
 
 from ..services.features import FeatureFlags
 from .profile_auth import MAX_CREDENTIAL_BODY, PUBLIC_AUTH_ROUTES
@@ -65,6 +65,40 @@ class RequestSecurity:
                 address.version == 6 and address in ipaddress.ip_network("fc00::/7"))
         except ValueError:
             return False
+
+    def _canonical_redirect(self, method, path, host, scope):
+        """Send browser navigation on an allowed alias host to the canonical origin.
+
+        OAuth callbacks are bound to SOUNDPUSH_PUBLIC_URL, so continuing in the
+        UI on an old hostname would show a confusing origin-mismatch error.
+        API, auth, health and OAuth bridge routes keep serving directly."""
+        if method not in {"GET", "HEAD"} or path.rstrip("/") == "/health":
+            return None
+        if path.lstrip("/").partition("/")[0] in _PRIVATE_NAMESPACES:
+            return None
+        try:
+            public = urlsplit(self._public_url())
+            public_port = public.port
+        except ValueError:
+            return None
+        if public.scheme not in {"http", "https"} or not public.hostname or not public.netloc:
+            return None
+        try:
+            request_host = urlsplit("//" + host)
+            request_port = request_host.port
+        except ValueError:
+            return None
+        default_public = 443 if public.scheme == "https" else 80
+        if request_host.hostname and request_host.hostname.lower() == public.hostname.lower() \
+                and (request_port or default_public) == (public_port or default_public):
+            return None
+        raw_path = scope.get("raw_path") or path.encode("utf-8")
+        target_path = raw_path.decode("latin-1")
+        prefix = public.path.rstrip("/")
+        if prefix and not (target_path == prefix or target_path.startswith(prefix + "/")):
+            target_path = prefix + (target_path if target_path.startswith("/") else "/" + target_path)
+        query = scope.get("query_string", b"").decode("latin-1")
+        return public._replace(path=target_path, query=query, fragment="").geturl()
 
     def _host_error(self, hosts):
         if len(hosts) != 1:
@@ -127,6 +161,9 @@ class RequestSecurity:
             logging.getLogger("uvicorn.error").warning("%s", detail)
             return await JSONResponse({"detail": detail}, status_code=400)(scope, receive, send)
         method = scope["method"]
+        canonical = self._canonical_redirect(method, path, hosts[0], scope)
+        if canonical:
+            return await RedirectResponse(canonical, status_code=308)(scope, receive, send)
         mutation = method not in {"GET", "HEAD", "OPTIONS"}
 
         current_user = None
