@@ -343,7 +343,8 @@ pnpm -C frontend exec playwright install chromium
   отключён); Development собирается из `dev` (`scripts/deploy-development.sh`) в отдельный
   контейнер/сервис. Отключаемые функции задаются `SOUNDPUSH_DISABLED_FEATURES`
   (`library`, `playlists`, `sync`, `transfers`, `imports`, `playlist_backups`, `mappings`), а
-  `SOUNDPUSH_ENVIRONMENT=development` включает плашку «DEV — test version».
+  `SOUNDPUSH_ENVIRONMENT=development` включает плашку «DEV — test version». Реестр функций
+  и поведение при отключении — [`docs/feature-flags.md`](docs/feature-flags.md).
 - `pages.yml` публикует `site/` на `https://daring667.github.io/soundpush/` — это минимальный
   клиентский редирект (`meta refresh` + `location.replace`) на основной сайт
   `https://soundpush.tail4f778c.ts.net:8443/` (`index.html`, `404.html`, `noindex`). GitHub Pages
